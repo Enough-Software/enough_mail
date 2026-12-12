@@ -143,6 +143,16 @@ class Base64MailCodec extends MailCodec {
       // a single trailing character cannot encode anything
       cleaned = cleaned.substring(0, cleaned.length - 1);
     } else if (remainder > 1) {
+      // Some senders leave non-zero pad bits (RFC 4648, section 3.5).
+      // Dart rejects the entire payload unless these unused bits are zero.
+      const alphabet =
+          'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+      final last = cleaned.length - 1;
+      final value = alphabet.indexOf(cleaned[last]);
+      final padMask = remainder == 2 ? 0x0f : 0x03;
+      if ((value & padMask) != 0) {
+        cleaned = cleaned.replaceRange(last, null, alphabet[value & ~padMask]);
+      }
       cleaned = cleaned.padRight(cleaned.length + 4 - remainder, '=');
     }
     try {
