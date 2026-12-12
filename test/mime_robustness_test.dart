@@ -34,6 +34,22 @@ void main() {
       expect(b64.decodeText('A', utf8), '');
     });
 
+    test('keeps a subject with non-zero base64 pad bits', () {
+      // The final two bits of K are unused, as in issue #282.
+      final message = MimeMessage.parseFromText(
+        'Subject: =?utf-8?B?0LK=?=\r\n\r\n',
+      );
+      expect(message.decodeSubject(), 'в');
+    });
+
+    test('ignores non-zero base64 pad bits with or without padding', () {
+      const b64 = MailCodec.base64;
+      expect(b64.decodeData('Zh=='), [0x66]);
+      expect(b64.decodeData('Zh'), [0x66]);
+      expect(b64.decodeData('Zm9='), [0x66, 0x6f]);
+      expect(b64.decodeData('Zm9'), [0x66, 0x6f]);
+    });
+
     test('bare LF base64 attachments decode from binary data', () {
       const text =
           'Content-Type: application/octet-stream\r\n'
