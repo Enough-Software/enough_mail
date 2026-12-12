@@ -2043,6 +2043,7 @@ class ImapClient extends ClientBase {
   }
 
   /// Fetches the specified number of recent messages by the specified criteria.
+  /// Returns an empty result without sending FETCH if the mailbox is empty.
   ///
   /// [messageCount] optional number of messages that should be fetched,
   /// defaults to 30.
@@ -2064,6 +2065,9 @@ class ImapClient extends ClientBase {
       );
     }
     final upperMessageSequenceId = box.messagesExists;
+    if (upperMessageSequenceId == 0) {
+      return Future.value(FetchImapResult(List.empty(growable: true), null));
+    }
     var lowerMessageSequenceId = upperMessageSequenceId - messageCount;
     if (lowerMessageSequenceId < 1) {
       lowerMessageSequenceId = 1;
