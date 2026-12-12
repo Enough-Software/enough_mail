@@ -1903,7 +1903,7 @@ class ImapClient extends ClientBase {
   /// Searches messages by the given [searchCriteria]
   /// like `'UNSEEN'` or `'RECENT'` or `'FROM sender@domain.com'`.
   ///
-  /// Is only supported by servers that expose the `UID` capability.
+  /// Returns message UIDs instead of sequence numbers (RFC 3501 section 6.4.8).
   /// When augmented with zero or more [returnOptions], requests an
   /// extended search.
   /// This request times out after the specified [responseTimeout]
@@ -1933,7 +1933,7 @@ class ImapClient extends ClientBase {
 
   /// Searches messages with the given [query].
   ///
-  /// Is only supported by servers that expose the `UID` capability.
+  /// Uses [uidSearchMessages] and does not require the `UIDPLUS` extension.
   /// Specify a [responseTimeout] when a response is expected within
   /// the given time.
   Future<SearchImapResult> uidSearchMessagesWithQuery(

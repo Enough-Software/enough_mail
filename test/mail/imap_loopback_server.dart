@@ -17,6 +17,7 @@ class ImapLoopbackServer {
   final ServerSocket _server;
   final requests = <String>[];
   final _sockets = <Socket>[];
+  String capabilities = 'IMAP4rev1 UIDPLUS UNSELECT';
 
   /// The number of connections that were accepted
   int connections = 0;
@@ -35,7 +36,7 @@ class ImapLoopbackServer {
     connections++;
     _sockets.add(socket);
     socket.write(
-      '* OK [CAPABILITY IMAP4rev1 UIDPLUS UNSELECT AUTH=PLAIN AUTH=XOAUTH2] '
+      '* OK [CAPABILITY $capabilities AUTH=PLAIN AUTH=XOAUTH2] '
       'ready\r\n',
     );
     var buffer = '';
@@ -65,15 +66,13 @@ class ImapLoopbackServer {
     switch (command) {
       case 'CAPABILITY':
         socket.write(
-          '* CAPABILITY IMAP4rev1 UIDPLUS UNSELECT AUTH=PLAIN AUTH=XOAUTH2\r\n'
+          '* CAPABILITY $capabilities AUTH=PLAIN AUTH=XOAUTH2\r\n'
           '$tag OK done\r\n',
         );
         break;
       case 'LOGIN':
       case 'AUTHENTICATE':
-        socket.write(
-          '$tag OK [CAPABILITY IMAP4rev1 UIDPLUS UNSELECT] authenticated\r\n',
-        );
+        socket.write('$tag OK [CAPABILITY $capabilities] authenticated\r\n');
         break;
       case 'LIST':
         socket.write(
@@ -82,8 +81,18 @@ class ImapLoopbackServer {
           '$tag OK LIST completed\r\n',
         );
         break;
+      case 'SEARCH':
+        socket.write('* SEARCH 1\r\n$tag OK done\r\n');
+        break;
+      case 'FETCH':
+        socket.write('* 1 FETCH (UID 4711 FLAGS ())\r\n$tag OK done\r\n');
+        break;
       case 'UID':
-        if (rest.toUpperCase().contains(' COPY ')) {
+        if (rest.toUpperCase().startsWith('UID SEARCH ')) {
+          socket.write('* SEARCH 4711\r\n$tag OK done\r\n');
+        } else if (rest.toUpperCase().startsWith('UID FETCH ')) {
+          socket.write('* 1 FETCH (UID 4711 FLAGS ())\r\n$tag OK done\r\n');
+        } else if (rest.toUpperCase().contains(' COPY ')) {
           socket.write('$tag OK [COPYUID 1 4711 1] done\r\n');
         } else {
           socket.write('$tag OK done\r\n');
@@ -93,7 +102,7 @@ class ImapLoopbackServer {
       case 'EXAMINE':
         socket.write(
           '* 1 EXISTS\r\n* 0 RECENT\r\n* OK [UIDVALIDITY 1] ok\r\n'
-          '* OK [UIDNEXT 2] ok\r\n$tag OK [READ-WRITE] done\r\n',
+          '* OK [UIDNEXT 4712] ok\r\n$tag OK [READ-WRITE] done\r\n',
         );
         break;
       case 'LOGOUT':
