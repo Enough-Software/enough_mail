@@ -3091,16 +3091,12 @@ class _IncomingImapClient extends _IncomingMailClient {
     var resumeIdleInFinally = true;
     try {
       await _pauseIdle();
-      SearchImapResult result;
-      result = _imapClient.serverInfo.supportsUidPlus
-          ? await _imapClient.uidSearchMessagesWithQuery(
-              queryBuilder,
-              responseTimeout: const Duration(seconds: 60),
-            )
-          : await _imapClient.searchMessagesWithQuery(
-              queryBuilder,
-              responseTimeout: const Duration(seconds: 60),
-            );
+      // UID SEARCH is part of IMAP4rev1 (RFC 3501 section 6.4.8).
+      // Keep search results stable if sequence numbers change between pages.
+      final result = await _imapClient.uidSearchMessagesWithQuery(
+        queryBuilder,
+        responseTimeout: const Duration(seconds: 60),
+      );
 
       // TODO consider supported ESEARCH / IMAP Extension for Referencing the Last SEARCH Result / https://tools.ietf.org/html/rfc5182
       final sequence = result.matchingSequence;
