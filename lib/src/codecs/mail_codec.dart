@@ -31,12 +31,9 @@ abstract class MailCodec {
   /// No transfer encoding
   static const String contentTransferEncodingNone = 'none';
 
-  /// Typical maximum length of a single text line
-  static const String _encodingEndSequence = '?=';
-  static final _headerEncodingExpression = RegExp(
-    r'\=\?.+?\?.+?\?.+?\?\=',
-  ); // the question marks after plus make this regular expression non-greedy
-  static final _emptyHeaderEncodingExpression = RegExp(r'\=\?.+?\?.+?\?\?\=');
+  // The three groups are the charset, transfer encoding and encoded text.
+  static final _headerEncodingExpression = RegExp(r'=\?(.+?)\?(.+?)\?(.*?)\?=');
+  static final _wordSeparator = RegExp(r'^[ \t]*(?:\r\n[ \t]+)*$');
 
   /// UTF8 encoding
   static const encodingUtf8 = convert.Utf8Codec(allowMalformed: true);
@@ -194,114 +191,82 @@ abstract class MailCodec {
     if (input == null || input.isEmpty) {
       return input;
     }
-    // unwrap any lines:
-    var cleaned = input.replaceAll('\r\n ', '');
-    // remove any spaces between 2 encoded words:
-    final containsEncodedWordsWithSpace = cleaned.contains('?= =?');
-    final containsEncodedWordsWithTab = cleaned.contains('?=\t=?');
-    final containsEncodedWordsWithoutSpace =
-        !containsEncodedWordsWithSpace && cleaned.contains('?==?');
-    if (containsEncodedWordsWithSpace ||
-        containsEncodedWordsWithTab ||
-        containsEncodedWordsWithoutSpace) {
-      final match = _headerEncodingExpression.firstMatch(cleaned);
-      if (match != null) {
-        final sequence = match.group(0) ?? '';
-        final separatorIndex = sequence.indexOf('?', 3);
-        final endIndex = separatorIndex + 3;
-        final startSequence = sequence.substring(0, endIndex);
-        final searchText = containsEncodedWordsWithSpace
-            ? '?= $startSequence'
-            : containsEncodedWordsWithTab
-            ? '?=\t$startSequence'
-            : '?=$startSequence';
-        if (startSequence.endsWith('?B?') || startSequence.endsWith('?b?')) {
-          // in base64 encoding there are 2 cases:
-          // 1. individual parts can end  with the padding character "=":
-          //    - in that case we just remove the
-          //      space between the encoded words
-          // 2. individual words do not end with a padding character:
-          //    - in that case we combine the words
-          if (cleaned.contains('=$searchText')) {
-            if (containsEncodedWordsWithSpace) {
-              cleaned = cleaned.replaceAll('?= =?', '?==?');
-            } else if (containsEncodedWordsWithTab) {
-              cleaned = cleaned.replaceAll('?=\t=?', '?==?');
-            }
-          } else {
-            cleaned = cleaned.replaceAll(searchText, '');
-          }
-        } else {
-          // "standard case" - just fuse the sequences together
-          cleaned = cleaned.replaceAll(searchText, '');
-        }
-      }
-    }
     final buffer = StringBuffer();
-    _decodeHeaderImpl(cleaned, buffer);
+    _decodeHeaderImpl(input.replaceAll('\r\n ', ''), buffer);
 
     return buffer.toString();
   }
 
   static void _decodeHeaderImpl(final String input, StringBuffer buffer) {
-    RegExpMatch? match;
-    var reminder = input;
-    while ((match = _headerEncodingExpression.firstMatch(reminder)) != null) {
-      final sequence = match?.group(0) ?? '';
-      final separatorIndex = sequence.indexOf('?', 3);
-      final characterEncodingName = sequence
-          .substring('=?'.length, separatorIndex)
-          .toLowerCase();
-      final decoderName = sequence
-          .substring(separatorIndex + 1, separatorIndex + 2)
-          .toLowerCase();
+    final words = _headerEncodingExpression.allMatches(input).iterator;
+    var hasWord = words.moveNext();
+    var offset = 0;
+    while (hasWord) {
+      final match = words.current;
+      final characterEncodingName = match[1]!.toLowerCase();
+      final decoderName = match[2]!.toLowerCase();
 
       final codec = _charsetCodecsByName[characterEncodingName]?.call();
       if (codec == null) {
         print('Error: no encoding found for [$characterEncodingName].');
-        buffer.write(reminder);
+        buffer.write(input.substring(offset));
 
         return;
       }
       final decoder = _textDecodersByName[decoderName];
       if (decoder == null) {
         print('Error: no decoder found for [$decoderName].');
-        buffer.write(reminder);
+        buffer.write(input.substring(offset));
 
         return;
       }
-      if (match != null && match.start > 0) {
-        buffer.write(reminder.substring(0, match.start));
+
+      // RFC 2047 section 6.2: ignore whitespace only between encoded words.
+      final gap = input.substring(offset, match.start);
+      if (offset == 0 || !_wordSeparator.hasMatch(gap)) {
+        buffer.write(gap);
       }
-      final contentStartIndex = separatorIndex + 3;
-      final part = sequence.substring(
-        contentStartIndex,
-        sequence.length - _encodingEndSequence.length,
-      );
+
+      // Some senders split a multibyte character across words. Only join
+      // matching encodings, and never append data after Base64 padding.
+      final part = StringBuffer();
+      do {
+        final word = words.current;
+        final text = word[3]!;
+        part.write(text);
+        offset = word.end;
+        hasWord = words.moveNext();
+        final canJoin =
+            decoderName == 'q' || (decoderName == 'b' && !text.endsWith('='));
+        if (!canJoin) {
+          break;
+        }
+      } while (hasWord &&
+          words.current[1]!.toLowerCase() == characterEncodingName &&
+          words.current[2]!.toLowerCase() == decoderName &&
+          _wordSeparator.hasMatch(
+            input.substring(offset, words.current.start),
+          ));
+
       String decoded;
       try {
-        decoded = decoder(part, codec, isHeader: true);
+        decoded = decoder(part.toString(), codec, isHeader: true);
       } catch (e) {
         // keep an undecodable encoded word as is instead of failing the
         // whole header, the input comes from untrusted senders
+        final sequence = input.substring(match.start, offset);
         print('unable to decode encoded word [$sequence]: $e');
         decoded = sequence;
       }
       buffer.write(decoded);
-      reminder = reminder.substring(match?.end ?? 0);
     }
-    if (buffer.isEmpty &&
-        reminder.startsWith('=?') &&
-        _emptyHeaderEncodingExpression.hasMatch(reminder)) {
-      return;
-    }
-    buffer.write(reminder);
+    buffer.write(input.substring(offset));
   }
 
   /// Detects the encoding used in the given header [value].
   static HeaderEncoding detectHeaderEncoding(String value) {
     final match = _headerEncodingExpression.firstMatch(value);
-    if (match == null) {
+    if (match == null || match[3]!.isEmpty) {
       return HeaderEncoding.none;
     }
     final group = match.group(0);
