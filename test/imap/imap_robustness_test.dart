@@ -166,6 +166,40 @@ void main() {
       expect(message.getPart('1')?.decodeContentText(), 'hello');
     });
 
+    test('looks up a separately fetched part by Content-ID', () async {
+      mockServer.response =
+          '* 1 FETCH (BODYSTRUCTURE (("TEXT" "HTML" NIL NIL NIL "7BIT" 10 1)'
+          '("IMAGE" "PNG" NIL "<Image1@foo>" NIL "BASE64" 4) "RELATED"))\r\n'
+          '<tag> OK FETCH completed';
+      final structure = await client.fetchMessage(1, '(BODYSTRUCTURE)');
+      final message = structure.messages.single;
+      expect(message.getPartWithContentId('<Image1@foo>'), isNull);
+
+      mockServer.response =
+          '* 1 FETCH (BODY[2] {4}\r\neA==)\r\n<tag> OK FETCH completed';
+      final fetched = await client.fetchMessage(1, '(BODY[2])');
+      final part = fetched.messages.single.getPart('2')!;
+      message.setPart('2', part);
+
+      expect(message.getPartWithContentId('<Image1@foo>'), same(part));
+      expect(message.getPartWithContentId('Image1@foo'), same(part));
+      expect(message.getPartWithContentId('<image1@foo>'), same(part));
+      expect(message.getPartWithContentId('other@foo'), isNull);
+    });
+
+    test('prefers an exact Content-ID in BODYSTRUCTURE', () async {
+      mockServer.response =
+          '* 1 FETCH (BODYSTRUCTURE ('
+          '("IMAGE" "PNG" NIL "<IMG@a>" NIL "BASE64" 4)'
+          '("IMAGE" "PNG" NIL "<img@a>" NIL "BASE64" 4) "RELATED") '
+          'BODY[2] {4}\r\neA==)\r\n<tag> OK FETCH completed';
+      final fetched = await client.fetchMessage(1, '(BODYSTRUCTURE BODY[2])');
+      final message = fetched.messages.single;
+      final part = message.getPart('2')!;
+      expect(message.getPartWithContentId('<img@a>'), same(part));
+      expect(message.getPartWithContentId('img@a'), same(part));
+    });
+
     test('literal mailbox names in LIST responses', () async {
       mockServer.response =
           '* LIST (\\HasNoChildren) "." {9}\r\nINBOX.Foo\r\n'
