@@ -1403,6 +1403,9 @@ class Header {
 
   static final _encodedWordPattern = RegExp(r'=\?[^?]*\?[^?]*\?[^?]*\?=');
 
+  /// The RFC 5322 section 3.6.5 fields of unstructured text.
+  static const _unstructuredHeaders = {'subject', 'comments'};
+
   /// Renders this header into a the [buffer] wrapping it if necessary.
   void render(StringBuffer buffer) {
     final value = this.value;
@@ -1422,6 +1425,16 @@ class Header {
         : const <(int, int)>[];
     bool isInsideEncodedWord(int index) =>
         encodedWords.any((range) => index >= range.$1 && index < range.$2 - 1);
+    // Folding after punctuation would add white space to unstructured text.
+    final isUnstructured = _unstructuredHeaders.contains(lowerCaseName);
+    bool isFoldingPoint(int char) =>
+        char == AsciiRunes.runeSpace ||
+        (!isUnstructured &&
+            (char == AsciiRunes.runeSemicolon ||
+                char == AsciiRunes.runeClosingParentheses ||
+                char == AsciiRunes.runeClosingBracket ||
+                char == AsciiRunes.runeGreaterThan ||
+                char == AsciiRunes.runeComma));
     final totalLength = value.length;
     var currentLineLength = name.length + ': '.length;
     buffer
@@ -1449,13 +1462,7 @@ class Header {
         if (isInsideEncodedWord(i)) {
           continue;
         }
-        final char = value.codeUnitAt(i);
-        if (char == AsciiRunes.runeSemicolon ||
-            char == AsciiRunes.runeSpace ||
-            char == AsciiRunes.runeClosingParentheses ||
-            char == AsciiRunes.runeClosingBracket ||
-            char == AsciiRunes.runeGreaterThan ||
-            char == AsciiRunes.runeComma) {
+        if (isFoldingPoint(value.codeUnitAt(i))) {
           chunkLength = i - startIndex + 1;
           foundFoldingPoint = true;
           break;
@@ -1479,13 +1486,7 @@ class Header {
           if (isInsideEncodedWord(i)) {
             continue;
           }
-          final char = value.codeUnitAt(i);
-          if (char == AsciiRunes.runeSemicolon ||
-              char == AsciiRunes.runeSpace ||
-              char == AsciiRunes.runeClosingParentheses ||
-              char == AsciiRunes.runeClosingBracket ||
-              char == AsciiRunes.runeGreaterThan ||
-              char == AsciiRunes.runeComma) {
+          if (isFoldingPoint(value.codeUnitAt(i))) {
             chunkLength = i - startIndex + 1;
             foundFoldingPoint = true;
             break;
@@ -1504,7 +1505,10 @@ class Header {
         ..write('\r\n');
       startIndex += chunkLength;
       if (startIndex < totalLength) {
-        buffer.writeCharCode(AsciiRunes.runeTab);
+        // Unfolding only drops the CRLF, so this has to be the folded space.
+        buffer.writeCharCode(
+          isUnstructured ? AsciiRunes.runeSpace : AsciiRunes.runeTab,
+        );
         currentLineLength = 1;
       }
     }

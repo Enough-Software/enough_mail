@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import '../mail_conventions.dart';
 import '../private/util/ascii_runes.dart';
+import 'encoded_words.dart';
 import 'mail_codec.dart';
 
 /// Provides base64 encoder and decoder.
@@ -41,84 +42,21 @@ class Base64MailCodec extends MailCodec {
     int nameLength = 0,
     bool fromStart = false,
   }) {
-    final runes = text.runes.toList(growable: false);
-    var numberOfRunesAbove7Bit = 0;
-    var startIndex = -1;
-    var endIndex = -1;
-    for (var runeIndex = 0; runeIndex < runes.length; runeIndex++) {
-      final rune = runes[runeIndex];
-      if (rune > 128) {
-        numberOfRunesAbove7Bit++;
-        if (startIndex == -1) {
-          startIndex = runeIndex;
-          endIndex = runeIndex;
-        } else {
-          endIndex = runeIndex;
-        }
-      }
-    }
-    if (numberOfRunesAbove7Bit == 0) {
+    if (!text.runes.any(needsEncodedWord)) {
       return text;
-    } else {
-      const qpWordHead = '=?UTF-8?B?';
-      const qpWordTail = '?=';
-      const qpWordDelimiterSize = qpWordHead.length + qpWordTail.length;
-      if (fromStart) {
-        startIndex = 0;
-        endIndex = runes.length - 1;
-      }
-      // Available space for the current encoded word
-      var qpWordSize =
-          MailConventions.encodedWordMaxLength -
-          qpWordDelimiterSize -
-          startIndex -
-          (nameLength + 2);
-      final buffer = StringBuffer();
-      // startIndex and endIndex are rune indices, so slice the runes and not
-      // the UTF-16 code units of the text (which differ for e.g. emojis)
-      if (startIndex > 0) {
-        buffer.write(String.fromCharCodes(runes.sublist(0, startIndex)));
-      }
-      final textToEncode = String.fromCharCodes(
-        runes.sublist(startIndex, endIndex + 1),
-      );
-      final encoded = encodeText(textToEncode, wrap: false);
-      buffer.write(qpWordHead);
-      if (encoded.length < qpWordSize) {
-        buffer.write(encoded);
-      } else {
-        // Reuses startIndex for folding
-        startIndex = 0;
-        while (startIndex < encoded.length) {
-          final chunk = startIndex + qpWordSize > encoded.length
-              ? encoded.substring(startIndex)
-              : encoded.substring(startIndex, startIndex + qpWordSize);
-          buffer.write(chunk);
-          startIndex += qpWordSize;
-          if (startIndex < encoded.length) {
-            buffer
-              ..write(qpWordTail)
-              // NOTE Per specification, a CRLF should be inserted here,
-              // but the folding occurs on the rendering function.
-              // Here we leave only the WSP marker
-              // to separate each q-encoded word.
-              // ..writeCharCode(AsciiRunes.runeCarriageReturn)
-              // ..writeCharCode(AsciiRunes.runeLineFeed)
-              // Assumes per default a single leading space for header folding
-              ..writeCharCode(AsciiRunes.runeSpace)
-              ..write(qpWordHead);
-            qpWordSize =
-                MailConventions.encodedWordMaxLength - qpWordDelimiterSize - 1;
-          }
-        }
-      }
-      buffer.write(qpWordTail);
-      if (endIndex < runes.length - 1) {
-        buffer.write(String.fromCharCodes(runes.sublist(endIndex + 1)));
-      }
-
-      return buffer.toString();
     }
+
+    return encodeWords(
+      text,
+      encoding: 'B',
+      runeSize: (rune) =>
+          MailCodec.encodingUtf8.encode(String.fromCharCode(rune)).length,
+      encodedTextLength: (size) => (size + 2) ~/ 3 * 4,
+      encodeRunes: (runes) =>
+          encodeText(String.fromCharCodes(runes), wrap: false),
+      nameLength: nameLength,
+      encodeAll: fromStart,
+    );
   }
 
   /// Decodes base64 [part] data leniently.
