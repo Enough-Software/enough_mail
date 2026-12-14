@@ -290,9 +290,39 @@ class MimePart {
   );
 
   /// Decodes the binary data of this part.
-  Uint8List? decodeContentBinary() => mimeData?.decodeBinary(
-    _getLowerCaseHeaderValue('content-transfer-encoding'),
-  );
+  ///
+  /// An attached `message/*` part is returned whole, with its line breaks.
+  Uint8List? decodeContentBinary() {
+    final data = mimeData;
+    final encoding = _getLowerCaseHeaderValue('content-transfer-encoding');
+    final isIdentityEncoding = const {
+      null,
+      '7bit',
+      '8bit',
+      'binary',
+    }.contains(encoding?.trim().toLowerCase());
+    if (data == null || !mediaType.isMessage || !isIdentityEncoding) {
+      return data?.decodeBinary(encoding);
+    }
+    final body = data is TextMimeData
+        ? data.body
+        : latin1.decode(data.decodeBinary(encoding));
+    // A message always has a header field, so a body without any colon is the
+    // unlabelled base64 that addBinary() wrote for message/* up to 3.0.0.
+    if (_unlabelledBase64.hasMatch(body)) {
+      return MailCodec.base64.decodeData(body);
+    }
+    // The CRLF before a boundary belongs to the delimiter (RFC 2046 section
+    // 5.1.1), but the multipart parsers leave it in the part.
+    final message = body.endsWith('\r\n')
+        ? body.substring(0, body.length - 2)
+        : body;
+
+    // parseFromText() is given decoded text, which UTF-8 turns back into bytes
+    return data is TextMimeData ? utf8.encode(message) : latin1.encode(message);
+  }
+
+  static final _unlabelledBase64 = RegExp(r'^[A-Za-z0-9+/=\r\n]+$');
 
   /// Decodes a message/rfc822 part
   MimeMessage? decodeContentMessage() {

@@ -442,10 +442,14 @@ class PartBuilder {
     disposition.modificationDate ??= file.lastModifiedSync();
     final child = addPart(disposition: disposition);
     final data = await file.readAsBytes();
-    child.transferEncoding = TransferEncoding.base64;
+    final usedMediaType = child._setAttachmentContent(
+      data,
+      mediaType,
+      disposition.filename,
+    );
     final info = AttachmentInfo(
       file,
-      mediaType,
+      usedMediaType,
       disposition.filename,
       disposition.size,
       disposition.disposition,
@@ -453,13 +457,39 @@ class PartBuilder {
       child,
     );
     _attachments.add(info);
-    child.setContentType(mediaType, name: disposition.filename);
-    child._part.mimeData = TextMimeData(
+
+    return child;
+  }
+
+  /// Returns the media type used: `message/*` content goes as is when it is
+  /// valid 7bit or 8bit text, and as `application/octet-stream` otherwise,
+  /// since RFC 2046 section 5.2.1 rules out base64 for it.
+  MediaType _setAttachmentContent(
+    Uint8List data,
+    MediaType mediaType,
+    String? filename,
+  ) {
+    final messageText = mediaType.isMessage ? _asMessageText(data) : null;
+    if (messageText != null) {
+      transferEncoding = MessageBuilder._contains8BitCharacters(messageText)
+          ? TransferEncoding.eightBit
+          : TransferEncoding.sevenBit;
+      setContentType(mediaType, name: filename);
+      _part.mimeData = TextMimeData(messageText, containsHeader: false);
+
+      return mediaType;
+    }
+    final usedMediaType = mediaType.isMessage
+        ? MediaSubtype.applicationOctetStream.mediaType
+        : mediaType;
+    transferEncoding = TransferEncoding.base64;
+    setContentType(usedMediaType, name: filename);
+    _part.mimeData = TextMimeData(
       MailCodec.base64.encodeData(data),
       containsHeader: false,
     );
 
-    return child;
+    return usedMediaType;
   }
 
   String _getFileName(File file) {
@@ -494,12 +524,15 @@ class PartBuilder {
       filename: filename,
       size: data.length,
     );
-    final child = addPart(disposition: disposition)
-      ..transferEncoding = TransferEncoding.base64
-      ..setContentType(mediaType, name: filename);
+    final child = addPart(disposition: disposition);
+    final usedMediaType = child._setAttachmentContent(
+      data,
+      mediaType,
+      filename,
+    );
     final info = AttachmentInfo(
       null,
-      mediaType,
+      usedMediaType,
       filename,
       data.length,
       disposition.disposition,
@@ -507,10 +540,6 @@ class PartBuilder {
       child,
     );
     _attachments.add(info);
-    child._part.mimeData = TextMimeData(
-      MailCodec.base64.encodeData(data),
-      containsHeader: false,
-    );
 
     return child;
   }
@@ -630,8 +659,9 @@ class PartBuilder {
     final initialContentType = contentType;
     final topMediaType = contentType?.mediaType.top;
     final addContentTransferEncodingHeader =
-        topMediaType != MediaToptype.message &&
-        topMediaType != MediaToptype.multipart;
+        topMediaType != MediaToptype.multipart &&
+        (topMediaType != MediaToptype.message ||
+            transferEncoding != TransferEncoding.automatic);
     var partTransferEncoding = transferEncoding;
     if (addContentTransferEncodingHeader &&
         partTransferEncoding == TransferEncoding.automatic) {
@@ -715,6 +745,27 @@ Iterable<MailAddress> _parseMailtoAddresses(String value) => value
     .map((email) => email.trim())
     .where((email) => email.isNotEmpty && MailAddress.isSafeEmail(email))
     .map((email) => MailAddress(null, email));
+
+/// The UTF-8 [data] with CRLF line breaks, or `null` when it cannot be sent as
+/// 7bit or 8bit (RFC 2045 section 2.7): invalid UTF-8, NUL, bare CR, or a line
+/// longer than [MailConventions.messageLineMaxLength] octets.
+String? _asMessageText(Uint8List data) {
+  final String text;
+  try {
+    text = utf8.decode(data);
+  } on FormatException {
+    return null;
+  }
+  final lines = text.replaceAll('\r\n', '\n').split('\n');
+  final isSendable = lines.every(
+    (line) =>
+        !line.contains('\r') &&
+        !line.contains('\x00') &&
+        utf8.encode(line).length <= MailConventions.messageLineMaxLength,
+  );
+
+  return isSendable ? lines.join('\r\n') : null;
+}
 
 /// Simplifies creating mime messages for sending or storing.
 class MessageBuilder extends PartBuilder {
