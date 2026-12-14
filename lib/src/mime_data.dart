@@ -52,6 +52,18 @@ abstract class MimeData {
 
   int _nestingDepth = 0;
 
+  /// Whether the body ends with the CRLF of the delimiter after it, which
+  /// belongs to the delimiter (RFC 2046 section 5.1.1) but is left in the part
+  /// by the multipart split, and must be dropped from unencoded content.
+  bool _endsWithDelimiterLineBreak(String? contentTransferEncoding) =>
+      _nestingDepth > 0 &&
+      const {
+        null,
+        '7bit',
+        '8bit',
+        'binary',
+      }.contains(contentTransferEncoding?.toLowerCase());
+
   bool _isParsed = false;
   ContentTypeHeader? _parsingContentTypeHeader;
 
@@ -232,7 +244,13 @@ class TextMimeData extends MimeData {
 
   @override
   Uint8List decodeBinary(String? contentTransferEncoding) =>
-      MailCodec.decodeBinary(body, contentTransferEncoding);
+      MailCodec.decodeBinary(
+        _endsWithDelimiterLineBreak(contentTransferEncoding) &&
+                body.endsWith('\r\n')
+            ? body.substring(0, body.length - 2)
+            : body,
+        contentTransferEncoding,
+      );
 
   @override
   String decodeText(
@@ -426,7 +444,16 @@ class BinaryMimeData extends MimeData {
       default:
         // 7bit, 8bit, binary or none: the body bytes are the payload; a UTF-8
         // round trip would corrupt or reject any non-ASCII byte
-        return _bodyData;
+        final length = _bodyData.length;
+        final endsWithLineBreak =
+            length >= 2 &&
+            _bodyData[length - 2] == AsciiRunes.runeCarriageReturn &&
+            _bodyData[length - 1] == AsciiRunes.runeLineFeed;
+
+        return endsWithLineBreak &&
+                _endsWithDelimiterLineBreak(contentTransferEncoding)
+            ? Uint8List.sublistView(_bodyData, 0, length - 2)
+            : _bodyData;
     }
   }
 

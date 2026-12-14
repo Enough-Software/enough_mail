@@ -399,13 +399,16 @@ abstract class MailCodec {
     return decoder(text, codec, isHeader: false);
   }
 
-  /// Decodes binary from the given text [part].
+  /// Decodes binary from the given text [part], with its line breaks.
+  ///
+  /// The text is encoded as UTF-8, the charset every MIME parser of this
+  /// package decodes its input with.
   static Uint8List decodeBinaryTextData(String part) =>
-      Uint8List.fromList(part.codeUnits);
+      encodingUtf8.encode(part);
 
-  /// Decodes the data from the given 8bit text [part]
+  /// Decodes the data from the given 8bit text [part], with its line breaks.
   static Uint8List decode8BitTextData(final String part) =>
-      Uint8List.fromList(part.replaceAll('\r\n', '').codeUnits);
+      decodeBinaryTextData(part);
 
   /// Is a noop
   static String decodeOnlyCodec(
