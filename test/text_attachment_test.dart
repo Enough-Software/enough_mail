@@ -65,6 +65,27 @@ void main() {
     }
   });
 
+  test('a quoted-printable attachment comes back byte for byte', () {
+    const contents = {
+      'a,b\r\n1,2\r\n': 'a,b\r\n1,2\r\n',
+      'a,b\r\n1,2': 'a,b\r\n1,2',
+      'r=C3=A9gl=C3=A9\r\n': 'réglé\r\n',
+      'soft =\r\nbreak=\r\n': 'soft break',
+    };
+    for (final MapEntry(key: encoded, value: content) in contents.entries) {
+      final parsed = _parsedBothWays(
+        _message('Content-Transfer-Encoding: quoted-printable\r\n', encoded),
+      );
+      for (final MapEntry(key: way, value: message) in parsed.entries) {
+        expect(
+          _notes(message),
+          utf8.encode(content),
+          reason: '$way ${jsonEncode(encoded)}',
+        );
+      }
+    }
+  });
+
   test('a single part message keeps its last line break', () {
     const text =
         'Content-Type: text/plain; name="notes.txt"\r\n'
