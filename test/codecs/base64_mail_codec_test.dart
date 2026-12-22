@@ -26,6 +26,34 @@ void main() {
       );
     });
 
+    test('recovers complete bytes from two or three trailing symbols', () {
+      // Prefixes of IM2PIOKA, cut mid-quantum with nonzero unused bits.
+      expect(MailCodec.base64.decodeData('IM2P\r\nIO'), [
+        0x20,
+        0xCD,
+        0x8F,
+        0x20,
+      ]);
+      expect(MailCodec.base64.decodeData('IM2PIOK'), [
+        0x20,
+        0xCD,
+        0x8F,
+        0x20,
+        0xE2,
+      ]);
+    });
+
+    test('drops a lone trailing symbol after a complete quantum', () {
+      expect(MailCodec.base64.decodeData('iyDNjyDig'), [
+        0x8B,
+        0x20,
+        0xCD,
+        0x8F,
+        0x20,
+        0xE2,
+      ]);
+    });
+
     test('encoding.US-ASCII.Base64', () {
       var input = '=?US-ASCII?B?S2VpdGggTW9vcmU?= <moore@cs.utk.edu>';
       expect(MailCodec.decodeHeader(input), 'Keith Moore <moore@cs.utk.edu>');
