@@ -1217,11 +1217,8 @@ class MimeMessage extends MimePart {
 
   /// Retrieves the part with the specified Content-ID [cid].
   MimePart? getPartWithContentId(String cid) {
-    var contentId = cid;
-    if (!contentId.startsWith('<')) {
-      contentId = '<$contentId>';
-    }
-    contentId = contentId.toLowerCase();
+    final bracketed = cid.startsWith('<') ? cid : '<$cid>';
+    final contentId = bracketed.toLowerCase();
     final allParts = allPartsFlat;
     for (final part in allParts) {
       final partCid = part._getLowerCaseHeaderValue('content-id');
@@ -1231,7 +1228,11 @@ class MimeMessage extends MimePart {
     }
     final body = this.body;
     if (body != null) {
-      final bodyPart = body.findFirstWithContentId(cid);
+      // Separately fetched parts may only have a Content-ID in BODYSTRUCTURE.
+      // Prefer the exact ID when two parts differ only in case.
+      final bodyPart =
+          body._findByContentId((id) => id == cid || id == bracketed) ??
+          body._findByContentId((id) => id?.toLowerCase() == contentId);
       final fetchId = bodyPart?.fetchId;
       if (fetchId != null) {
         return getPart(fetchId);
@@ -1754,14 +1755,17 @@ class BodyPart {
   }
 
   /// Finds the first part with the [partCid] content-ID
-  BodyPart? findFirstWithContentId(String partCid) {
-    if (cid == partCid) {
+  BodyPart? findFirstWithContentId(String partCid) =>
+      _findByContentId((id) => id == partCid);
+
+  BodyPart? _findByContentId(bool Function(String?) matches) {
+    if (matches(cid)) {
       return this;
     }
     final parts = this.parts;
     if (parts != null) {
       for (final part in parts) {
-        final match = part.findFirstWithContentId(partCid);
+        final match = part._findByContentId(matches);
         if (match != null) {
           return match;
         }
