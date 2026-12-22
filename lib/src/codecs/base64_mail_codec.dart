@@ -124,8 +124,8 @@ class Base64MailCodec extends MailCodec {
   /// Decodes base64 [part] data leniently.
   ///
   /// RFC 2045 section 6.8 requires decoders to ignore any character outside
-  /// of the base64 alphabet, e.g. line breaks or white space, and a missing
-  /// padding is added, so that broken input does not throw.
+  /// of the base64 alphabet, e.g. line breaks or white space. A truncated
+  /// final group is decoded up to its last complete byte.
   @override
   Uint8List decodeData(final String part) {
     final buffer = StringBuffer();
@@ -139,16 +139,32 @@ class Base64MailCodec extends MailCodec {
     }
     var cleaned = buffer.toString();
     final remainder = cleaned.length % 4;
+    // final tailStart = cleaned.length > 12 ? cleaned.length - 12 : 0;
+    // print(
+    //   'base64 before padding: part.length=${part.length}, '
+    //   'filtered.length=${cleaned.length}, remainder=$remainder, '
+    //   'filtered.tail="${cleaned.substring(tailStart)}"',
+    // );
     if (remainder == 1) {
       // a single trailing character cannot encode anything
       cleaned = cleaned.substring(0, cleaned.length - 1);
     } else if (remainder > 1) {
-      cleaned = cleaned.padRight(cleaned.length + 4 - remainder, '=');
+      // Clear bits that cannot form another byte before adding padding.
+      // Dart's decoder rejects nonzero bits in these positions.
+      const alphabet =
+          'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+      final last = alphabet.indexOf(cleaned[cleaned.length - 1]);
+      final mask = remainder == 2 ? 0x30 : 0x3C;
+      cleaned =
+          '${cleaned.substring(0, cleaned.length - 1)}'
+          '${alphabet[last & mask]}${remainder == 2 ? '==' : '='}';
     }
     try {
       return base64.decode(cleaned);
     } on FormatException catch (e) {
       print('unable to decode base64 data: ${e.message}');
+      // print('data: $cleaned');
+      // print('original data: $part');
 
       return Uint8List(0);
     }
