@@ -75,6 +75,23 @@ void main() {
     },
   );
 
+  test('reads message counts from SELECT rather than LIST (#259)', () async {
+    await client.connect();
+    final imap = client.lowLevelIncomingMailClient as ImapClient;
+    final mailboxes = await imap.listMailboxes();
+    expect(
+      mailboxes.firstWhere((box) => box.path == 'INBOX').messagesExists,
+      0,
+    );
+    expect((await imap.selectInbox()).messagesExists, 1);
+  });
+
+  test('selectInbox returns the inbox without a prior LIST (#176)', () async {
+    await client.connect();
+    final imap = client.lowLevelIncomingMailClient as ImapClient;
+    expect((await imap.selectInbox()).path, 'INBOX');
+  });
+
   test('preserves the server reason for a failed LOGIN (#204)', () async {
     server.reply = (tag, command) =>
         command.startsWith('LOGIN ') ? '$tag NO LOGIN failed.\r\n' : null;

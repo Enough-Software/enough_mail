@@ -254,8 +254,7 @@ void main() {
       final noopTag = mockServer.requests.last.split(' ').first;
       expect(mockServer.requests.last, endsWith(' NOOP\r\n'));
       await client.idleStart();
-      final done = client.idleDone();
-      done.ignore();
+      final done = client.idleDone()..ignore();
       await drainSocket();
       expect(mockServer.requests, isNot(contains('DONE\r\n')));
 
@@ -271,6 +270,31 @@ void main() {
       mockServer.writeln('${idle.split(' ').first} OK IDLE completed');
       await done;
     });
+
+    test(
+      'appends a Unicode message to the mailbox returned by LIST (#251)',
+      () async {
+        const encodedMailbox = '&ZbBlh072WTk-'; // 新文件夹 in modified UTF-7.
+        mockServer.response =
+            '* LIST (\\HasNoChildren) "/" "$encodedMailbox"\r\n'
+            '<tag> OK LIST completed';
+        final mailbox = (await client.listMailboxes()).single;
+        expect(mailbox.path, '新文件夹');
+        const message =
+            'Content-Type: text/plain; charset=utf-8\r\n'
+            'Content-Transfer-Encoding: quoted-printable\r\n\r\n'
+            '=E6=B5=8B=E8=AF=95=E9=82=AE=E4=BB=B6';
+        mockServer.response = '+ send literal\r\n<tag> OK APPEND completed';
+        await client.appendMessageText(message, targetMailbox: mailbox);
+        expect(
+          mockServer.requests,
+          contains(
+            endsWith(' APPEND "$encodedMailbox" {${message.length}}\r\n'),
+          ),
+        );
+        expect(mockServer.requests, contains('$message\r\n'));
+      },
+    );
 
     test('literal mailbox names in LIST responses', () async {
       mockServer.response =

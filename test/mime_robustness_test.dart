@@ -48,11 +48,11 @@ void main() {
     });
 
     test('keeps a subject with non-zero base64 pad bits', () {
-      // The final two bits of K are unused, as in issue #282.
+      // The final two bits of K are unused in the original subject (#282).
       final message = MimeMessage.parseFromText(
-        'Subject: =?utf-8?B?0LK=?=\r\n\r\n',
+        'Subject: =?utf-8?B?0JfQsNC/0LjRgtCy0LDQvdC1INGC0LXRhNC70L7QvdC+0LK=?=\r\n\r\n',
       );
-      expect(message.decodeSubject(), 'в');
+      expect(message.decodeSubject(), 'Запитване тефлонов');
     });
 
     test('ignores non-zero base64 pad bits with or without padding', () {
@@ -127,21 +127,40 @@ void main() {
       expect(message.findContentInfo(), isEmpty);
 
       final structure = BodyPart()
-        ..contentType = ContentTypeHeader('multipart/related');
-      structure.addPart(
-        BodyPart()..contentType = ContentTypeHeader('text/html'),
-      );
-      structure.addPart(
-        BodyPart()
-          ..contentType = ContentTypeHeader('image/png')
-          ..cid = '<image@foo>',
-      );
+        ..contentType = ContentTypeHeader('multipart/related')
+        ..addPart(BodyPart()..contentType = ContentTypeHeader('text/html'))
+        ..addPart(
+          BodyPart()
+            ..contentType = ContentTypeHeader('image/png')
+            ..cid = '<image@foo>',
+        );
       final metadata = MimeMessage()..body = structure;
       final info = metadata
           .findContentInfo(disposition: ContentDisposition.inline)
           .single;
       expect(info.fetchId, '2');
       expect(info.cid, '<image@foo>');
+    });
+
+    test('does not send a multipart preamble to the base64 decoder (#260)', () {
+      final message = MimeMessage.parseFromText(
+        'Content-Type: multipart/alternative; boundary=b\r\n'
+        'Content-Transfer-Encoding: base64\r\n\r\n'
+        'This is a multi-part message in MIME format.\r\n'
+        '--b\r\nContent-Type: text/plain\r\n'
+        'Content-Transfer-Encoding: base64\r\n\r\naGVsbG8=\r\n'
+        '--b\r\nContent-Type: text/html\r\n\r\n<p>hello</p>\r\n'
+        '--b--\r\n',
+      );
+      expect(message.decodeTextPlainPart(), 'hello');
+    });
+
+    test('does not truncate a long single-line HTML body (#219)', () {
+      final html = '<html><body>${'x' * 100000}END</body></html>';
+      final message = MimeMessage.parseFromData(
+        utf8.encode('Content-Type: text/html; charset=utf-8\r\n\r\n$html'),
+      );
+      expect(message.decodeTextHtmlPart(), html);
     });
 
     test('text lookup ignores attached messages and text attachments', () {
