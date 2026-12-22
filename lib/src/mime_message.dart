@@ -266,14 +266,10 @@ class MimePart {
   DateTime? decodeDate() => _decodedDate ??= decodeHeaderDateValue('date');
 
   /// Tries to find and decode the associated file name
-  String? decodeFileName() {
-    final fileName = MailCodec.decodeHeader(
-      getHeaderContentDisposition()?.filename ??
-          getHeaderContentType()?.parameters['name'],
-    );
-
-    return fileName?.replaceAll('\\"', '"');
-  }
+  String? decodeFileName() => MailCodec.decodeHeader(
+    getHeaderContentDisposition()?.filename ??
+        getHeaderContentType()?.parameters['name'],
+  );
 
   /// Decodes the a date value of the first matching header
   DateTime? decodeHeaderDateValue(String name) =>
@@ -1982,13 +1978,123 @@ class ParameterizedHeader {
   /// Any parameters, for example charset, boundary, filename, etc
   final parameters = <String, String>{};
 
-  /// Removes any double-quotes from the [value] when present.
+  static final _quotedPair = RegExp(r'\\([\\"])');
+
+  /// Removes any double-quotes from the [value] when present, along with the
+  /// backslashes that escape a `"` or a `\` inside them.
   String removeQuotes(String value) {
-    if (value.startsWith('"') && value.endsWith('"')) {
-      return value.substring(1, value.length - 1);
+    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+      return value
+          .substring(1, value.length - 1)
+          .replaceAllMapped(_quotedPair, (match) => match[1]!);
     }
 
     return value;
+  }
+
+  /// [value] as a quoted-string, with `"` and `\` escaped.
+  static String quote(String value) =>
+      '"${value.replaceAll(r'\', r'\\').replaceAll('"', r'\"')}"';
+
+  static bool _isPrintableAscii(String value) =>
+      value.codeUnits.every((code) => code >= 0x20 && code < 0x7f);
+
+  /// Keeps a `name*N*=value` section within one folded line.
+  static const _maxEncodedSectionLength = 60;
+
+  /// Renders the parameter [name] with [value] to the [buffer] in 7-bit
+  /// ASCII: as a quoted-string when [value] is printable ASCII, otherwise as
+  /// `name*=UTF-8''<percent-encoded value>` (RFC 2231 section 4), continued
+  /// over `name*0*`, `name*1*` and so on when long (section 3).
+  ///
+  /// When the [value] is `null`, nothing will be rendered.
+  void renderExtendedField(String name, String? value, StringBuffer buffer) {
+    if (value == null) {
+      return;
+    }
+    if (_isPrintableAscii(value)) {
+      renderField(name, quote(value), buffer);
+
+      return;
+    }
+    // Sections end on character boundaries, so that each decodes on its own.
+    final sections = <String>[];
+    var section = StringBuffer("UTF-8''");
+    for (final rune in value.runes) {
+      final encoded = _percentEncode(String.fromCharCode(rune));
+      if (section.length + encoded.length > _maxEncodedSectionLength) {
+        sections.add(section.toString());
+        section = StringBuffer();
+      }
+      section.write(encoded);
+    }
+    sections.add(section.toString());
+    if (sections.length == 1) {
+      renderField('$name*', sections.single, buffer);
+
+      return;
+    }
+    for (var i = 0; i < sections.length; i++) {
+      renderField('$name*$i*', sections[i], buffer);
+    }
+  }
+
+  /// The printable ASCII characters that are not an RFC 2231 `attribute-char`.
+  static final _nonAttributeChars = r'''*'%()<>@,;:\"/[]?='''.codeUnits.toSet();
+
+  /// Percent-encodes every byte of the UTF-8 [text] that is not an RFC 2231
+  /// `attribute-char`.
+  static String _percentEncode(String text) {
+    final buffer = StringBuffer();
+    for (final byte in utf8.encode(text)) {
+      final isAttributeChar =
+          byte > 0x20 && byte < 0x7f && !_nonAttributeChars.contains(byte);
+      if (isAttributeChar) {
+        buffer.writeCharCode(byte);
+      } else {
+        buffer
+          ..write('%')
+          ..write(byte.toRadixString(16).toUpperCase().padLeft(2, '0'));
+      }
+    }
+
+    return buffer.toString();
+  }
+
+  /// Renders the parameter [name] with [value] to the [buffer] as a
+  /// quoted-string, holding RFC 2047 encoded-words when [value] is not
+  /// printable ASCII.
+  ///
+  /// RFC 2047 rules encoded-words out of quoted-strings, but readers that
+  /// ignore RFC 2231 expect them in the `Content-Type` `name` parameter.
+  void renderEncodedWordsField(
+    String name,
+    String? value,
+    StringBuffer buffer,
+  ) {
+    if (value == null) {
+      return;
+    }
+    if (_isPrintableAscii(value)) {
+      renderField(name, quote(value), buffer);
+
+      return;
+    }
+    // 42 bytes take 56 base64 characters: a 68 character word still fits a
+    // folded line after `name="`.
+    const maxWordBytes = 42;
+    final words = <String>[];
+    var bytes = <int>[];
+    for (final rune in value.runes) {
+      final encoded = utf8.encode(String.fromCharCode(rune));
+      if (bytes.length + encoded.length > maxWordBytes) {
+        words.add('=?UTF-8?B?${base64Encode(bytes)}?=');
+        bytes = <int>[];
+      }
+      bytes.addAll(encoded);
+    }
+    words.add('=?UTF-8?B?${base64Encode(bytes)}?=');
+    renderField(name, '"${words.join(' ')}"', buffer);
   }
 
   /// Renders the field with the given [name] and [value] to the [buffer].
@@ -2090,7 +2196,11 @@ class ContentTypeHeader extends ParameterizedHeader {
     if (isFlowedFormat == true) {
       renderField('format', 'flowed', buffer);
     }
-    renderRemainingFields(buffer, exclude: ['charset', 'boundary', 'format']);
+    renderEncodedWordsField('name', parameters['name'], buffer);
+    renderRemainingFields(
+      buffer,
+      exclude: ['charset', 'boundary', 'format', 'name'],
+    );
 
     return buffer.toString();
   }
@@ -2108,6 +2218,8 @@ class ContentTypeHeader extends ParameterizedHeader {
     } else if (fieldName == 'format') {
       value = removeQuotes(quotedValue).toLowerCase();
       isFlowedFormat = value == 'flowed';
+    } else if (fieldName == 'name') {
+      value = removeQuotes(quotedValue);
     }
     super.setParameter(fieldName, value);
   }
@@ -2230,7 +2342,7 @@ class ContentDispositionHeader extends ParameterizedHeader {
   String render([StringBuffer? buffer]) {
     buffer ??= StringBuffer();
     buffer.write(dispositionText);
-    renderField('filename', filename, buffer, quote: true);
+    renderExtendedField('filename', filename, buffer);
     renderDateField('creation-date', creationDate, buffer);
     renderDateField('modification-date', modificationDate, buffer);
     renderDateField('read-date', readDate, buffer);

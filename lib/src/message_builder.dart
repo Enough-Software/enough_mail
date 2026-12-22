@@ -220,7 +220,7 @@ class PartBuilder {
       boundary: multiPartBoundary,
     );
     if (name != null) {
-      contentType.parameters['name'] = '"$name"';
+      contentType.parameters['name'] = name;
     }
     if (parameters != null && parameters.isNotEmpty) {
       contentType.parameters.addAll(parameters);
@@ -527,7 +527,7 @@ class PartBuilder {
     // even binary message data should not be base64 encoded,
     // since it has itself encodings etc
     final mediaType = MediaSubtype.messageRfc822.mediaType;
-    final subject = mimeMessage.decodeSubject()?.replaceAll('"', r'\"');
+    final subject = mimeMessage.decodeSubject();
     final filename = '${subject ?? ''}.eml';
     final messageText = mimeMessage.renderMessage();
     final partBuilder = addPart(
