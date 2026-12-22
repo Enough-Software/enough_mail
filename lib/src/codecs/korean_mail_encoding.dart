@@ -6,6 +6,7 @@ import 'package:cp949_codec/cp949/cp949table.dart'
 /// The EUC-KR encoding used by mail, including Windows-949 extensions.
 /// Malformed bytes are replaced without consuming a following ASCII byte.
 class KoreanMailEncoding extends Encoding {
+  /// Creates the encoding used for Korean MIME charsets.
   const KoreanMailEncoding();
 
   @override
