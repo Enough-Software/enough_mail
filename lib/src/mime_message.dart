@@ -18,6 +18,20 @@ import 'private/imap/parser_helper.dart';
 import 'private/util/ascii_runes.dart';
 import 'private/util/mail_address_parser.dart';
 
+// Related images can be identified by Content-ID alone; do not override an
+// explicit attachment disposition or require a synthetic header on the part.
+ContentDisposition? _contentDispositionForLookup(
+  ContentDispositionHeader? header,
+  ContentTypeHeader? contentType,
+  String? cid,
+) =>
+    header == null &&
+        contentType?.mediaType.top == MediaToptype.image &&
+        cid != null &&
+        cid.isNotEmpty
+    ? ContentDisposition.inline
+    : header?.disposition;
+
 /// A MIME part
 /// In a simple case a MIME message only has one MIME part.
 class MimePart {
@@ -219,13 +233,20 @@ class MimePart {
     reverse ??= false;
     complete ??= true;
     final header = getHeaderContentDisposition();
-    final isMessage = getHeaderContentType()?.mediaType.isMessage ?? false;
-    if ((!reverse && header?.disposition == disposition) ||
-        (reverse && header?.disposition != disposition)) {
+    final contentType = getHeaderContentType();
+    final cid = _getLowerCaseHeaderValue('content-id');
+    final isMessage = contentType?.mediaType.isMessage ?? false;
+    final effectiveDisposition = _contentDispositionForLookup(
+      header,
+      contentType,
+      cid,
+    );
+    if ((!reverse && effectiveDisposition == disposition) ||
+        (reverse && effectiveDisposition != disposition)) {
       final info = ContentInfo(fetchId ?? '')
         ..contentDisposition = header
-        ..contentType = getHeaderContentType()
-        ..cid = _getLowerCaseHeaderValue('content-id');
+        ..contentType = contentType
+        ..cid = cid;
       result.add(info);
     }
     if (complete || !isMessage) {
@@ -1683,9 +1704,14 @@ class BodyPart {
     final isMessage = contentType?.mediaType.isMessage ?? false;
     final fetchId = this.fetchId;
     if (fetchId != null) {
-      if ((!reverse && contentDisposition?.disposition == disposition) ||
+      final effectiveDisposition = _contentDispositionForLookup(
+        contentDisposition,
+        contentType,
+        cid,
+      );
+      if ((!reverse && effectiveDisposition == disposition) ||
           (reverse &&
-              contentDisposition?.disposition != disposition &&
+              effectiveDisposition != disposition &&
               contentType?.mediaType.top != MediaToptype.multipart)) {
         if (!withCleanParts || (withCleanParts && !fetchId.endsWith('.TEXT'))) {
           final info =

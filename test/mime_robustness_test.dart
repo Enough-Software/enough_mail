@@ -112,6 +112,38 @@ void main() {
       expect(message.getPartWithContentId('<image1@foo>'), isNotNull);
     });
 
+    test('finds inline images without Content-Disposition (#248)', () {
+      final message = MimeMessage.parseFromText(
+        'Content-Type: multipart/related; boundary=b\r\n\r\n'
+        '--b\r\nContent-Type: text/html\r\n\r\n<img src="cid:image@foo">\r\n'
+        '--b\r\nContent-Type: image/png\r\nContent-ID: <image@foo>\r\n\r\nx\r\n'
+        '--b--\r\n',
+      );
+      final image = message
+          .findContentInfo(disposition: ContentDisposition.inline)
+          .single;
+      expect(image.fetchId, '2');
+      expect(image.cid, '<image@foo>');
+      expect(message.findContentInfo(), isEmpty);
+
+      final structure = BodyPart()
+        ..contentType = ContentTypeHeader('multipart/related');
+      structure.addPart(
+        BodyPart()..contentType = ContentTypeHeader('text/html'),
+      );
+      structure.addPart(
+        BodyPart()
+          ..contentType = ContentTypeHeader('image/png')
+          ..cid = '<image@foo>',
+      );
+      final metadata = MimeMessage()..body = structure;
+      final info = metadata
+          .findContentInfo(disposition: ContentDisposition.inline)
+          .single;
+      expect(info.fetchId, '2');
+      expect(info.cid, '<image@foo>');
+    });
+
     test('text lookup ignores attached messages and text attachments', () {
       const text =
           'Content-Type: multipart/mixed; boundary="b"\r\n\r\n'
