@@ -1074,6 +1074,34 @@ void main() {
     );
   });
 
+  test('fetchRecentMessages skips FETCH for an empty mailbox', () async {
+    client.serverInfo.pathSeparator = '/';
+    mockServer.response = '* 0 EXISTS\r\n<tag> OK SELECT completed';
+    await client.selectInbox();
+    mockServer.requests.clear();
+    mockServer.response = '<tag> OK FETCH completed';
+
+    final result = await client.fetchRecentMessages(
+      messageCount: 100,
+      criteria: 'BODY.PEEK[]',
+    );
+
+    expect(mockServer.requests, isEmpty);
+    expect(result.messages, isEmpty);
+  });
+
+  test('fetchRecentMessages fetches the only message', () async {
+    client.serverInfo.pathSeparator = '/';
+    mockServer.response = '* 1 EXISTS\r\n<tag> OK SELECT completed';
+    await client.selectInbox();
+    mockServer.response = '* 1 FETCH (UID 42)\r\n<tag> OK FETCH completed';
+
+    final result = await client.fetchRecentMessages(criteria: 'UID');
+
+    expect(mockServer.requests.last, contains(' FETCH 1 UID\r\n'));
+    expect(result.messages.single.uid, 42);
+  });
+
   Future<Mailbox> _selectInbox() {
     mockServer.response =
         '* 63510 EXISTS\r\n'
