@@ -52,6 +52,20 @@ abstract class MimeData {
 
   int _nestingDepth = 0;
 
+  /// Whether the body ends with the CRLF of the delimiter after it, which
+  /// belongs to the delimiter (RFC 2046 section 5.1.1) but is left in the part
+  /// by the multipart split, and must be dropped from content in which a line
+  /// break stands for itself.
+  bool _endsWithDelimiterLineBreak(String? contentTransferEncoding) =>
+      _nestingDepth > 0 &&
+      const {
+        null,
+        '7bit',
+        '8bit',
+        'binary',
+        'quoted-printable',
+      }.contains(contentTransferEncoding?.toLowerCase());
+
   bool _isParsed = false;
   ContentTypeHeader? _parsingContentTypeHeader;
 
@@ -232,7 +246,13 @@ class TextMimeData extends MimeData {
 
   @override
   Uint8List decodeBinary(String? contentTransferEncoding) =>
-      MailCodec.decodeBinary(body, contentTransferEncoding);
+      MailCodec.decodeBinary(
+        _endsWithDelimiterLineBreak(contentTransferEncoding) &&
+                body.endsWith('\r\n')
+            ? body.substring(0, body.length - 2)
+            : body,
+        contentTransferEncoding,
+      );
 
   @override
   String decodeText(
@@ -418,15 +438,25 @@ class BinaryMimeData extends MimeData {
     if (_bodyStartIndex == null) {
       return Uint8List(0);
     }
+    final length = _bodyData.length;
+    final endsWithLineBreak =
+        length >= 2 &&
+        _bodyData[length - 2] == AsciiRunes.runeCarriageReturn &&
+        _bodyData[length - 1] == AsciiRunes.runeLineFeed;
+    final content =
+        endsWithLineBreak &&
+            _endsWithDelimiterLineBreak(contentTransferEncoding)
+        ? Uint8List.sublistView(_bodyData, 0, length - 2)
+        : _bodyData;
     switch (contentTransferEncoding?.toLowerCase()) {
       case 'base64':
-        return MailCodec.base64.decodeData(latin1.decode(_bodyData));
+        return MailCodec.base64.decodeData(latin1.decode(content));
       case 'quoted-printable':
-        return MailCodec.quotedPrintable.decodeData(latin1.decode(_bodyData));
+        return MailCodec.quotedPrintable.decodeData(latin1.decode(content));
       default:
         // 7bit, 8bit, binary or none: the body bytes are the payload; a UTF-8
         // round trip would corrupt or reject any non-ASCII byte
-        return _bodyData;
+        return content;
     }
   }
 

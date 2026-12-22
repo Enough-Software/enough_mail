@@ -286,9 +286,25 @@ class MimePart {
   );
 
   /// Decodes the binary data of this part.
-  Uint8List? decodeContentBinary() => mimeData?.decodeBinary(
-    _getLowerCaseHeaderValue('content-transfer-encoding'),
-  );
+  ///
+  /// Content that is not encoded, such as an attached `message/*`, is
+  /// returned whole, with its line breaks.
+  Uint8List? decodeContentBinary() {
+    final encoding = _getLowerCaseHeaderValue('content-transfer-encoding');
+    final data = mimeData?.decodeBinary(encoding);
+    if (data == null || encoding != null || !mediaType.isMessage) {
+      return data;
+    }
+    // A message always has a header field, so a body without any colon is the
+    // unlabelled base64 that addBinary() wrote for message/* up to 3.0.0.
+    final body = latin1.decode(data);
+
+    return _unlabelledBase64.hasMatch(body)
+        ? MailCodec.base64.decodeData(body)
+        : data;
+  }
+
+  static final _unlabelledBase64 = RegExp(r'^[A-Za-z0-9+/=\r\n]+$');
 
   /// Decodes a message/rfc822 part
   MimeMessage? decodeContentMessage() {
