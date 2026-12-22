@@ -487,13 +487,15 @@ class ImapClient extends ClientBase {
     // escaped as =2C and =3D
     final escapedUser = user.replaceAll('=', '=3D').replaceAll(',', '=2C');
     final authText =
-        'n,u=$escapedUser,\u{0001}'
+        'n,a=$escapedUser,\u{0001}'
         'host=$host\u{0001}'
         'port=$port\u{0001}'
         'auth=Bearer $accessToken\u{0001}\u{0001}';
     final authBase64Text = base64.encode(utf8.encode(authText));
-    final cmd = Command(
-      'AUTHENTICATE OAUTHBEARER $authBase64Text',
+    // RFC 7628: acknowledge a server error challenge with a single 0x01
+    // byte (base64 AQ==) so the server can send its tagged failure.
+    final cmd = Command.withContinuation(
+      ['AUTHENTICATE OAUTHBEARER $authBase64Text', 'AQ=='],
       logText: 'AUTHENTICATE OAUTHBEARER (base64 code scrambled)',
       writeTimeout: defaultWriteTimeout,
       responseTimeout: defaultResponseTimeout,

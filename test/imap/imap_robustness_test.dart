@@ -26,7 +26,7 @@ Uint8List _bytes(String text) => Uint8List.fromList(utf8.encode(text));
 
 void main() {
   setUp(() async {
-    client = ImapClient();
+    client = ImapClient(defaultResponseTimeout: const Duration(seconds: 1));
     final connection = MockConnection();
     client.connect(
       connection.socketClient,
@@ -134,6 +134,48 @@ void main() {
       // and the connection remains usable:
       mockServer.response = '<tag> OK NOOP completed';
       await client.noop();
+    });
+
+    test('acknowledges an OAUTHBEARER failure challenge (#234)', () async {
+      mockServer.response =
+          '+ eyJzdGF0dXMiOiJpbnZhbGlkX3JlcXVlc3QifQ==\r\n'
+          '<tag> NO [AUTHENTICATIONFAILED] Invalid token';
+      await expectLater(
+        client.authenticateWithOAuthBearer('user@example.com', 'test-token'),
+        throwsA(
+          isA<ImapException>().having(
+            (error) => error.message,
+            'message',
+            contains('Invalid token'),
+          ),
+        ),
+      );
+      final command = mockServer.requests.firstWhere(
+        (request) => request.contains('AUTHENTICATE OAUTHBEARER '),
+      );
+      final payload = command.trimRight().split(' ').last;
+      expect(
+        utf8.decode(base64.decode(payload)),
+        startsWith('n,a=user@example.com,\x01'),
+      );
+      expect(mockServer.requests, contains('AQ==\r\n'));
+      mockServer.response = '<tag> OK NOOP completed';
+      await client.noop();
+    });
+
+    test('reports Yahoo-style LOGIN rejection (#246)', () async {
+      mockServer.response =
+          '<tag> NO [AUTHENTICATIONFAILED] Invalid credentials';
+      await expectLater(
+        client.login('user@example.com', 'test-password'),
+        throwsA(
+          isA<ImapException>().having(
+            (error) => error.message,
+            'message',
+            contains('Invalid credentials'),
+          ),
+        ),
+      );
     });
 
     test('escaped quotes and backslashes in an ENVELOPE', () async {
