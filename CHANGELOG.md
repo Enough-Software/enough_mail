@@ -1,3 +1,23 @@
+# v3.0.1
+
+## 🐛 Bug fixes
+
+### IMAP
+
+- Fetching recent messages from an empty mailbox returns an empty result without sending `FETCH`. ([#304](https://github.com/Enough-Software/enough_mail/pull/304))
+- `MailClient` uses `UID SEARCH` even when the server does not advertise `UIDPLUS`, so search results stay stable across pages when message sequence numbers change. ([#306](https://github.com/Enough-Software/enough_mail/pull/306))
+- Content-ID lookup finds separately fetched MIME parts whose IDs are only present in `BODYSTRUCTURE`, including lookups without angle brackets. ([#308](https://github.com/Enough-Software/enough_mail/pull/308))
+
+### MIME encoding and attachments
+
+- Base64 decoding preserves complete bytes when the final group is truncated or contains nonzero padding bits, instead of discarding the entire MIME part. ([#305](https://github.com/Enough-Software/enough_mail/pull/305))
+- Adjacent RFC 2047 header words decode correctly even when they use different charsets or mix Base64 and Q encoding. ([#307](https://github.com/Enough-Software/enough_mail/pull/307))
+- Attachment filenames with quotes or backslashes are escaped correctly. Non-ASCII filenames use RFC 2231 encoding, with continuations for long names and an RFC 2047 fallback. ([#309](https://github.com/Enough-Software/enough_mail/pull/309))
+- RFC 2047 encoded words no longer run into neighboring plain text or split Unicode characters. Folding `Subject` and `Comments` preserves their whitespace. ([#310](https://github.com/Enough-Software/enough_mail/pull/310))
+- Attached messages such as `.eml` files are sent intact. Binary decoding preserves the bytes and line endings of unencoded attachments and no longer adds the multipart delimiter's CRLF to unencoded or quoted-printable attachments. ([#311](https://github.com/Enough-Software/enough_mail/pull/311))
+
+Thanks to [babyakd](https://github.com/babyakd) and [nogringo](https://github.com/nogringo) for contributing fixes to this release.
+
 # v3.0.0
 
 ## ⛓️‍💥 Breaking changes
