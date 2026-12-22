@@ -305,6 +305,7 @@ class ImapClient extends ClientBase {
   bool _isInIdleMode = false;
   CommandTask? _idleCommandTask;
   Completer<void>? _idleContinuationCompleter;
+  Future<void>? _idleStopFuture;
   final _queue = <CommandTask>[];
   List<CommandTask>? _stashedQueue;
 
@@ -2607,33 +2608,37 @@ class ImapClient extends ClientBase {
 
       return Future.value();
     }
+    final stopping = _idleStopFuture;
+    if (stopping != null) {
+      return stopping.then(
+        (_) => idleStart(waitForContinuation: waitForContinuation),
+      );
+    }
     if (_isInIdleMode) {
-      logApp('Warning: idleStart() called but client is already in IDLE mode.');
-
-      return Future.value();
+      final pending = _idleContinuationCompleter;
+      return waitForContinuation && pending != null
+          ? pending.future
+          : Future.value();
     }
     final cmd = Command('IDLE', writeTimeout: defaultWriteTimeout);
     final task = CommandTask(cmd, nextId(), NoopParser(this, _selectedMailbox));
     _tasks[task.id] = task;
     _idleCommandTask = task;
 
-    Completer<void>? continuationCompleter;
-    if (waitForContinuation) {
-      continuationCompleter = Completer<void>();
-      _idleContinuationCompleter = continuationCompleter;
-    }
-
-    // disconnect() and connection errors fail every pending task, but until
-    // the IDLE command is written nobody listens to this one, so the error
-    // would surface as unhandled. idleDone() still receives the result.
-    task.completer.future.ignore();
+    final continuation = Completer<void>();
+    _idleContinuationCompleter = continuation;
+    continuation.future.ignore();
+    task.completer.future.whenComplete(() {
+      if (identical(_idleCommandTask, task)) {
+        _idleCommandTask = null;
+        _isInIdleMode = false;
+        _failPendingIdleContinuation('IDLE ended before continuation');
+      }
+    }).ignore();
     sendCommandTask(task, returnCompleter: false);
     _isInIdleMode = true;
 
-    if (continuationCompleter != null) {
-      return continuationCompleter.future;
-    }
-    return Future.value();
+    return waitForContinuation ? continuation.future : Future.value();
   }
 
   /// Stops the IDLE mode.
@@ -2643,36 +2648,38 @@ class ImapClient extends ClientBase {
   /// Requires a mailbox to be selected and the mail service to support IDLE.
   ///
   /// Compare [idleStart]
-  Future idleDone() async {
+  Future<void> idleDone() async {
     if (!isConnected || !isLoggedIn) {
       throw ImapException(this, 'idleDone(): not connected or logged in!');
     }
-    if (!_isInIdleMode) {
-      print('$logName: warning: ignore idleDone(): not in IDLE mode');
-
+    final task = _idleCommandTask;
+    if (task == null) {
       return;
     }
-    _isInIdleMode = false;
-    // as this  is a potential breaking point, give it a timeout:
-    await writeText('DONE');
-    final completer = _idleCommandTask?.completer;
-    if (isLogEnabled && completer == null) {
-      logApp(
-        'There is no current idleCommandTask or '
-        'completer future $_idleCommandTask',
+    await (_idleStopFuture ??= _stopIdle(task).whenComplete(() {
+      _idleStopFuture = null;
+    }));
+  }
+
+  Future<void> _stopIdle(CommandTask task) async {
+    final timeout = defaultResponseTimeout ?? const Duration(seconds: 4);
+    final continuation = _idleContinuationCompleter;
+    if (continuation != null) {
+      // IDLE may still be queued behind a different command. Sending DONE
+      // before its continuation can desynchronize the connection.
+      await continuation.future.timeout(
+        timeout,
+        onTimeout: () => throw ImapException(
+          this,
+          'waiting for IDLE continuation timed out',
+        ),
       );
     }
-    if (completer != null) {
-      completer.timeout(
-        defaultResponseTimeout ?? const Duration(seconds: 4),
-        this,
-      );
-      await completer.future;
-    } else {
-      await Future.delayed(const Duration(milliseconds: 200));
+    if (!task.completer.isCompleted) {
+      await writeText('DONE');
+      task.completer.timeout(timeout, this);
     }
-    _idleCommandTask = null;
-    _failPendingIdleContinuation('idleDone() called');
+    await task.completer.future;
   }
 
   /// Fails any pending [idleStart] completer waiting for `+ idling`. Called
@@ -3117,7 +3124,7 @@ class ImapClient extends ClientBase {
         return;
       }
     }
-    if (_isInIdleMode) {
+    if (_isInIdleMode && identical(_currentCommandTask, _idleCommandTask)) {
       // `+ idling` from the server -- IDLE mode is now truly active.
       // Resolve any pending completer from
       // idleStart(waitForContinuation: true).

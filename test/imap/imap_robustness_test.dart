@@ -242,6 +242,36 @@ void main() {
       expect(message.getPartWithContentId('img@a'), same(part));
     });
 
+    test('does not send DONE ahead of a queued IDLE (#242)', () async {
+      Future<void> drainSocket() async {
+        // MockSocket delivers each write via a timer.
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      final noop = client.noop();
+      await drainSocket();
+      final noopTag = mockServer.requests.last.split(' ').first;
+      expect(mockServer.requests.last, endsWith(' NOOP\r\n'));
+      await client.idleStart();
+      final done = client.idleDone();
+      done.ignore();
+      await drainSocket();
+      expect(mockServer.requests, isNot(contains('DONE\r\n')));
+
+      mockServer.writeln('$noopTag OK NOOP completed');
+      await noop;
+      await drainSocket();
+      final idle = mockServer.requests.last;
+      expect(idle, endsWith(' IDLE\r\n'));
+      expect(mockServer.requests, isNot(contains('DONE\r\n')));
+      mockServer.writeln('+ idling');
+      await drainSocket();
+      expect(mockServer.requests.last, 'DONE\r\n');
+      mockServer.writeln('${idle.split(' ').first} OK IDLE completed');
+      await done;
+    });
+
     test('literal mailbox names in LIST responses', () async {
       mockServer.response =
           '* LIST (\\HasNoChildren) "." {9}\r\nINBOX.Foo\r\n'
