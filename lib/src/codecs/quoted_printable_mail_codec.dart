@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:enough_convert/enough_convert.dart';
+
 import '../mail_conventions.dart';
 import '../private/util/ascii_runes.dart';
 import 'encoded_words.dart';
@@ -150,43 +152,45 @@ class QuotedPrintableMailCodec extends MailCodec {
     final buffer = StringBuffer();
     // remove all soft-breaks:
     final cleaned = part.replaceAll('=\r\n', '').replaceAll('=\n', '');
-    var i = 0;
-    while (i < cleaned.length) {
-      final char = cleaned.codeUnitAt(i);
-      if (char == AsciiRunes.runeEquals) {
-        // collect consecutive =XX sequences so that multi-byte characters
-        // are decoded together
-        final bytes = <int>[];
-        while (i < cleaned.length &&
-            cleaned.codeUnitAt(i) == AsciiRunes.runeEquals) {
-          final byte = _decodeHexByte(cleaned, i + 1);
-          if (byte == null) {
-            break;
-          }
-          bytes.add(byte);
-          i += 3;
+    // A multibyte character can contain both an escaped byte and a literal
+    // ASCII byte, such as a GBK lead byte followed by an ASCII trail byte.
+    final hasAsciiTrailBytes = codec is GbkCodec || codec is Big5Codec;
+    final bytes = <int>[];
+    void flushBytes() {
+      if (bytes.isNotEmpty) {
+        try {
+          buffer.write(codec.decode(bytes));
+        } on FormatException {
+          buffer.write(String.fromCharCodes(bytes));
         }
-        if (bytes.isNotEmpty) {
-          try {
-            buffer.write(codec.decode(bytes));
-          } on FormatException catch (err) {
-            print('unable to decode quotedPrintable buffer: ${err.message}');
-            buffer.write(String.fromCharCodes(bytes));
-          }
-        } else {
-          // RFC 2045 section 6.7: a "=" that is not followed by two hex digits
-          // is invalid and is kept as is (robustness)
-          buffer.writeCharCode(char);
-          i++;
-        }
-      } else if (isHeader && char == AsciiRunes.runeUnderline) {
-        buffer.write(' ');
-        i++;
-      } else {
-        buffer.writeCharCode(char);
-        i++;
+        bytes.clear();
       }
     }
+
+    for (var i = 0; i < cleaned.length; i++) {
+      final char = cleaned.codeUnitAt(i);
+      if (char == AsciiRunes.runeEquals) {
+        final byte = _decodeHexByte(cleaned, i + 1);
+        if (byte != null) {
+          bytes.add(byte);
+          i += 2;
+        } else {
+          flushBytes();
+          buffer.writeCharCode(char);
+        }
+      } else {
+        final byte = isHeader && char == AsciiRunes.runeUnderline
+            ? AsciiRunes.runeSpace
+            : char;
+        if (hasAsciiTrailBytes && byte <= 0x7f) {
+          bytes.add(byte);
+        } else {
+          flushBytes();
+          buffer.writeCharCode(byte);
+        }
+      }
+    }
+    flushBytes();
 
     return buffer.toString();
   }

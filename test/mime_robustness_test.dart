@@ -17,6 +17,19 @@ void main() {
       expect(qp.decodeText('a=\r\nb=\nc', utf8), 'abc');
     });
 
+    test('decodes GBK lead bytes followed by a literal ASCII byte (#261)', () {
+      for (final (encoded, expected) in [
+        ('=CD=A8=D6=AA=EAP=EC=B6', '通知關於'),
+        ('=BE=A7=D4=AA=8FS=B7=BF=EAP=E9]=CA=C2=ED=97', '晶元廠房關閉事項'),
+      ]) {
+        final message = MimeMessage.parseFromText(
+          'Content-Type: text/plain; charset=gbk\r\n'
+          'Content-Transfer-Encoding: quoted-printable\r\n\r\n$encoded',
+        );
+        expect(message.decodeContentText(), expected);
+      }
+    });
+
     test('malformed encoded words in headers are kept as is', () {
       expect(MailCodec.decodeHeader('=?utf-8?Q?abc=?='), 'abc=');
       expect(MailCodec.decodeHeader('=?utf-8?B?!!!!?='), '');
