@@ -1,6 +1,6 @@
 name: enough_mail
 description: "enough_mail - IMAP, POP3, SMTP email library with high/low-level APIs and MIME parsing"
-version: 3.0.1
+version: 3.0.2
 repository: https://github.com/Enough-Software/enough_mail
 topics:
   - email

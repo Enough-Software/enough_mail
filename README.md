@@ -11,7 +11,7 @@ Add this dependency your pubspec.yaml file:
 
 ```yaml
 dependencies:
-  enough_mail: ^3.0.1
+  enough_mail: ^3.0.2
 ```
 
 Or for bleeding edge, use git directly:

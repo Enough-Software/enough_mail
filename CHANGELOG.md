@@ -1,3 +1,23 @@
+# v3.0.2
+
+## 🐛 Bug fixes
+
+### IMAP
+
+- `OAUTHBEARER` sends the correct authorization identity and acknowledges error challenges so the server can return the authentication failure instead of leaving the client waiting for a timeout. ([#234](https://github.com/Enough-Software/enough_mail/issues/234))
+- `idleDone()` waits for the server to acknowledge `IDLE` before sending `DONE`, even if `IDLE` was queued behind another command. This prevents a command-ordering hang. ([#242](https://github.com/Enough-Software/enough_mail/issues/242))
+- `MailClient.fetchMessagePart()` fetches the MIME headers with numbered parts so attachments can be decoded correctly even without `BODYSTRUCTURE`. ([#268](https://github.com/Enough-Software/enough_mail/issues/268))
+
+### MIME encoding and attachments
+
+- Inline image lookup includes images that have a Content-ID but no `Content-Disposition` header. ([#248](https://github.com/Enough-Software/enough_mail/issues/248))
+- Quoted-printable decoding handles GBK and Big5 characters whose trailing byte appears as literal ASCII. ([#261](https://github.com/Enough-Software/enough_mail/issues/261))
+- MIME subjects and bodies support EUC-KR and Windows-949 (CP949), including the `ks_c_5601-1987` charset label. ([#282](https://github.com/Enough-Software/enough_mail/issues/282))
+
+## 🧪 Tests
+
+- Added regression coverage for MIME decoding, IMAP mailbox selection and counts, login and APPEND responses, and TLS errors during auto-discovery.
+
 # v3.0.1
 
 ## 🐛 Bug fixes
