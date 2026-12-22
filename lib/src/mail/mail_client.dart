@@ -782,7 +782,8 @@ class MailClient {
   ///
   /// This can be useful when you have specified an automatic download
   /// limit with `downloadSizeLimit` in the MailClient's constructor and want
-  /// to download an individual attachment, for example.
+  /// to download an individual attachment, for example. For a numbered MIME
+  /// part, the headers are fetched together with the body.
   /// Note that this is only possible when the user is connected via IMAP and
   /// not via POP.
   ///
@@ -2457,28 +2458,40 @@ class _IncomingImapClient extends _IncomingMailClient {
     String fetchId, {
     Duration? responseTimeout,
   }) async {
-    FetchImapResult fetchImapResult;
+    // .MIME is defined only for numbered sections, not section specifiers
+    // such as TEXT. Fetch it without marking the message seen on its own.
+    final mimeId = _numberedSection.hasMatch(fetchId) ? '$fetchId.MIME' : null;
+    final criteria = mimeId == null
+        ? '(BODY[$fetchId])'
+        : '(BODY[$fetchId] BODY.PEEK[$mimeId])';
     await _pauseIdle();
     try {
       final uid = message.uid;
-      fetchImapResult = uid != null
+      final fetchImapResult = uid != null
           ? await _imapClient.uidFetchMessage(
               uid,
-              '(BODY[$fetchId])',
+              criteria,
               responseTimeout: responseTimeout,
             )
           : await _imapClient.fetchMessage(
               message.sequenceId.toValueOrThrow('no sequenceId found in msg'),
-              '(BODY[$fetchId])',
+              criteria,
               responseTimeout: responseTimeout,
             );
       if (fetchImapResult.messages.length == 1) {
-        final part = fetchImapResult.messages.first.getPart(fetchId);
+        final fetched = fetchImapResult.messages.single;
+        final part = fetched.getPart(fetchId);
         if (part == null) {
           throw MailException(
             mailClient,
             'Unable to fetch message part <$fetchId>',
           );
+        }
+        if (mimeId != null) {
+          final headerBytes = fetched.getPart(mimeId)?.decodeContentBinary();
+          if (headerBytes != null) {
+            part.headers = MimeMessage.parseFromData(headerBytes).headers;
+          }
         }
         message.setPart(fetchId, part);
 
@@ -2495,6 +2508,8 @@ class _IncomingImapClient extends _IncomingMailClient {
       await _resumeIdle();
     }
   }
+
+  static final _numberedSection = RegExp(r'^[1-9][0-9]*(?:\.[1-9][0-9]*)*$');
 
   @override
   Future<void> startPolling(

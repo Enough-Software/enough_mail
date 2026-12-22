@@ -19,6 +19,9 @@ class ImapLoopbackServer {
   final _sockets = <Socket>[];
   String capabilities = 'IMAP4rev1 UIDPLUS UNSELECT';
 
+  /// Optional custom reply, including CRLF and any tagged completion.
+  String? Function(String tag, String command)? reply;
+
   /// The number of connections that were accepted
   int connections = 0;
 
@@ -62,6 +65,12 @@ class ImapLoopbackServer {
     }
     final tag = line.substring(0, space);
     final rest = line.substring(space + 1);
+    final customReply = reply?.call(tag, rest);
+    if (customReply != null) {
+      socket.write(customReply);
+
+      return;
+    }
     final command = rest.split(' ').first.toUpperCase();
     switch (command) {
       case 'CAPABILITY':

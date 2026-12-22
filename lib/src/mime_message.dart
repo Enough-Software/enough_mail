@@ -1194,13 +1194,16 @@ class MimeMessage extends MimePart {
     _individualParts ??= <String, MimePart>{};
     final existing = body?.getChildPart(fetchId);
     if (existing != null) {
-      part
-        .._contentTypeHeader = existing.contentType
-        .._contentDispositionHeader = existing.contentDisposition
-        ..addHeader(
+      part._contentTypeHeader ??=
+          part.getHeaderContentType() ?? existing.contentType;
+      part._contentDispositionHeader ??=
+          part.getHeaderContentDisposition() ?? existing.contentDisposition;
+      if (!part._hasHeaderLowercase('content-transfer-encoding')) {
+        part.addHeader(
           MailConventions.headerContentTransferEncoding,
           existing.encoding,
         );
+      }
     }
     _individualParts?[fetchId] = part;
   }
