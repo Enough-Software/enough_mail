@@ -85,6 +85,33 @@ void main() {
       expect(MailCodec.decodeHeader(encoded), 'a😀b');
     });
 
+    test('decodes adjacent Q and B words without losing text', () {
+      for (final separator in [' ', '\t', '', '\r\n ', '\r\n\t']) {
+        final input =
+            'Re: =?UTF-8?Q?Caf=C3=A9_?=$separator'
+            '=?UTF-8?B?4oCT?=$separator'
+            '=?UTF-8?Q?_menu=2Epdf?= (copy)';
+        expect(MailCodec.decodeHeader(input), 'Re: Café – menu.pdf (copy)');
+      }
+    });
+
+    test('keeps Base64 words separate across a Q word', () {
+      const input = '=?utf-8?B?4oCT?==?utf-8?Q?_caf=C3=A9_?==?utf-8?B?4oCT?=';
+      expect(MailCodec.decodeHeader(input), '– café –');
+    });
+
+    test('decodes each word with its own charset', () {
+      const input =
+          '=?ISO-8859-1?Q?Ol=E1?=\t=?UTF-8?Q?_=E2=80=93?= '
+          '=?ISO-8859-1?Q?_caf=E9?=';
+      expect(MailCodec.decodeHeader(input), 'Olá – café');
+    });
+
+    test('an empty encoded word does not consume its neighbor', () {
+      const input = '=?utf-8?Q??= =?utf-8?Q?hello?=';
+      expect(MailCodec.decodeHeader(input), 'hello');
+    });
+
     test('folding never splits an encoded word', () {
       final message =
           (MessageBuilder()
