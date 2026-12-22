@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import '../mail_conventions.dart';
 import '../private/util/ascii_runes.dart';
+import 'encoded_words.dart';
 import 'mail_codec.dart';
 
 /// Provides quoted printable encoder and decoder.
@@ -80,106 +81,30 @@ class QuotedPrintableMailCodec extends MailCodec {
     bool fromStart = false,
     bool isPhrase = false,
   }) {
-    final runes = List.from(text.runes, growable: false);
-    var numberOfRunesAbove7Bit = 0;
-    var startIndex = -1;
-    var endIndex = -1;
-    final runeCount = runes.length;
-
-    for (var runeIndex = 0; runeIndex < runeCount; runeIndex++) {
-      final rune = runes[runeIndex];
-      if (rune > 127) {
-        numberOfRunesAbove7Bit++;
-        if (startIndex == -1) {
-          startIndex = runeIndex;
-          endIndex = runeIndex;
-        } else {
-          endIndex = runeIndex;
-        }
-      }
-    }
-    if (numberOfRunesAbove7Bit == 0 && !isPhrase) {
+    if (!isPhrase && !text.runes.any(needsEncodedWord)) {
       return text;
-    } else {
-      // TODO Set the correct encoding
-      const qpWordHead = '=?UTF-8?Q?';
-      const qpWordTail = '?=';
-      const qpWordDelimiterSize = qpWordHead.length + qpWordTail.length;
-      if (fromStart || isPhrase) {
-        startIndex = 0;
-        // the loop below works on runes, not on UTF-16 code units
-        endIndex = runeCount - 1;
+    }
+    String encodeRune(int rune) {
+      if (_isLiteralInEncodedWord(rune, isPhrase: isPhrase)) {
+        return String.fromCharCode(rune);
       }
-      // Available space for the current encoded word
-      var qpWordSize =
-          MailConventions.encodedWordMaxLength -
-          qpWordDelimiterSize -
-          startIndex -
-          (nameLength + 2);
-      // Counts the characters of the current encoded word
-      var wordCounter = 0;
-      // True when reached the end of the current word available space
-      var isWordSplit = false;
-      final buffer = StringBuffer();
-      for (var runeIndex = 0; runeIndex < runeCount; runeIndex++) {
-        final rune = runes[runeIndex];
-        if (runeIndex < startIndex || runeIndex > endIndex) {
-          buffer.writeCharCode(rune);
-          continue;
-        }
-        if (runeIndex == startIndex || isWordSplit) {
-          // Adds the line terminator
-          if (isWordSplit) {
-            buffer
-              ..write(qpWordTail)
-              // NOTE Per specification, a CRLF should be inserted here,
-              // but the folding occurs on the rendering function.
-              // Here we leave only the WSP marker to separate each q-encode
-              // word.
-              // ..writeCharCode(AsciiRunes.runeCarriageReturn)
-              // ..writeCharCode(AsciiRunes.runeLineFeed)
-              // Assumes per default a single leading space for header folding
-              ..writeCharCode(AsciiRunes.runeSpace);
-            // Resets the split flag
-            isWordSplit = false;
-            // Calculates the new encoded word size
-            qpWordSize =
-                MailConventions.encodedWordMaxLength - qpWordDelimiterSize - 1;
-          }
-          buffer.write(qpWordHead);
-        }
-        if (_isLiteralInEncodedWord(rune, isPhrase: isPhrase)) {
-          wordCounter++;
-          isWordSplit = wordCounter > qpWordSize;
-          if (!isWordSplit) {
-            buffer.writeCharCode(rune);
-          }
-        } else if (rune == AsciiRunes.runeSpace) {
-          wordCounter++;
-          isWordSplit = wordCounter > qpWordSize;
-          if (!isWordSplit) {
-            buffer.write('_');
-          }
-        } else {
-          // _writeQuotedPrintable(rune, buffer, codec);
-          final quoted = _encodeQuotedPrintableChar(rune, codec);
-          wordCounter += quoted.length;
-          isWordSplit = wordCounter > qpWordSize;
-          if (!isWordSplit) {
-            buffer.write(quoted);
-          }
-        }
-        if (isWordSplit) {
-          wordCounter = 0;
-          runeIndex--;
-        }
-        if (runeIndex == endIndex) {
-          buffer.write(qpWordTail);
-        }
+      if (rune == AsciiRunes.runeSpace) {
+        return '_';
       }
 
-      return buffer.toString();
+      return _encodeQuotedPrintableChar(rune, codec);
     }
+
+    // TODO Set the correct encoding
+    return encodeWords(
+      text,
+      encoding: 'Q',
+      runeSize: (rune) => encodeRune(rune).length,
+      encodedTextLength: (size) => size,
+      encodeRunes: (runes) => runes.map(encodeRune).join(),
+      nameLength: nameLength,
+      encodeAll: fromStart || isPhrase,
+    );
   }
 
   /// Checks if the [rune] may be written as is in a Q encoded word.

@@ -71,7 +71,7 @@ void main() {
       const input = 'Hello Wörld';
       expect(
         MailCodec.base64.encodeHeader(input),
-        'Hello W=?UTF-8?B?w7Y=?=rld',
+        'Hello =?UTF-8?B?V8O2cmxk?=',
       );
       // counter test:
       expect(
