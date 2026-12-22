@@ -6,6 +6,7 @@ import 'package:enough_convert/enough_convert.dart';
 import '../mail_conventions.dart';
 import '../private/util/ascii_runes.dart';
 import 'encoded_words.dart';
+import 'korean_mail_encoding.dart';
 import 'mail_codec.dart';
 
 /// Provides quoted printable encoder and decoder.
@@ -153,8 +154,9 @@ class QuotedPrintableMailCodec extends MailCodec {
     // remove all soft-breaks:
     final cleaned = part.replaceAll('=\r\n', '').replaceAll('=\n', '');
     // A multibyte character can contain both an escaped byte and a literal
-    // ASCII byte, such as a GBK lead byte followed by an ASCII trail byte.
-    final hasAsciiTrailBytes = codec is GbkCodec || codec is Big5Codec;
+    // ASCII byte, such as a GBK or CP949 lead byte followed by a trail byte.
+    final hasAsciiTrailBytes =
+        codec is GbkCodec || codec is Big5Codec || codec is KoreanMailEncoding;
     final bytes = <int>[];
     void flushBytes() {
       if (bytes.isNotEmpty) {

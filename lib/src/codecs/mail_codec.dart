@@ -6,6 +6,7 @@ import 'package:enough_convert/enough_convert.dart';
 import '../mail_conventions.dart';
 import '../private/util/ascii_runes.dart';
 import 'base64_mail_codec.dart';
+import 'korean_mail_encoding.dart';
 import 'quoted_printable_mail_codec.dart';
 
 /// The used header encoding mechanism
@@ -109,6 +110,12 @@ abstract class MailCodec {
     'x-mac-chinesesimp': () => const GbkCodec(allowInvalid: true),
     'big5': () => const Big5Codec(allowInvalid: true),
     'big-5': () => const Big5Codec(allowInvalid: true),
+    'euc-kr': KoreanMailEncoding.new,
+    'euckr': KoreanMailEncoding.new,
+    'ks_c_5601-1987': KoreanMailEncoding.new,
+    'ksc5601': KoreanMailEncoding.new,
+    'cp949': KoreanMailEncoding.new,
+    'windows-949': KoreanMailEncoding.new,
     'koi8': () => const Koi8rCodec(allowInvalid: true),
     'koi8-r': () => const Koi8rCodec(allowInvalid: true),
     'koi8-u': () => const Koi8uCodec(allowInvalid: true),
