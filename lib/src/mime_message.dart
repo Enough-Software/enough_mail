@@ -1440,6 +1440,8 @@ class Header {
 
   static final _encodedWordPattern = RegExp(r'=\?[^?]*\?[^?]*\?[^?]*\?=');
 
+  static final _quotedStringPattern = RegExp(r'"(?:[^"\\]|\\.)*"');
+
   /// The RFC 5322 section 3.6.5 fields of unstructured text.
   static const _unstructuredHeaders = {'subject', 'comments'};
 
@@ -1464,14 +1466,30 @@ class Header {
         encodedWords.any((range) => index >= range.$1 && index < range.$2 - 1);
     // Folding after punctuation would add white space to unstructured text.
     final isUnstructured = _unstructuredHeaders.contains(lowerCaseName);
-    bool isFoldingPoint(int char) =>
-        char == AsciiRunes.runeSpace ||
-        (!isUnstructured &&
-            (char == AsciiRunes.runeSemicolon ||
-                char == AsciiRunes.runeClosingParentheses ||
-                char == AsciiRunes.runeClosingBracket ||
-                char == AsciiRunes.runeGreaterThan ||
-                char == AsciiRunes.runeComma));
+    // The same applies inside a quoted string, such as a file name.
+    final quotedStrings = !isUnstructured && value.contains('"')
+        ? _quotedStringPattern
+              .allMatches(value)
+              .map((match) => (match.start, match.end))
+              .toList()
+        : const <(int, int)>[];
+    bool isFoldingPoint(int index) {
+      final char = value.codeUnitAt(index);
+      if (char == AsciiRunes.runeSpace) {
+        return true;
+      }
+
+      return !isUnstructured &&
+          (char == AsciiRunes.runeSemicolon ||
+              char == AsciiRunes.runeClosingParentheses ||
+              char == AsciiRunes.runeClosingBracket ||
+              char == AsciiRunes.runeGreaterThan ||
+              char == AsciiRunes.runeComma) &&
+          !quotedStrings.any(
+            (range) => index > range.$1 && index < range.$2 - 1,
+          );
+    }
+
     final totalLength = value.length;
     var currentLineLength = name.length + ': '.length;
     buffer
@@ -1499,7 +1517,7 @@ class Header {
         if (isInsideEncodedWord(i)) {
           continue;
         }
-        if (isFoldingPoint(value.codeUnitAt(i))) {
+        if (isFoldingPoint(i)) {
           chunkLength = i - startIndex + 1;
           foundFoldingPoint = true;
           break;
@@ -1523,7 +1541,7 @@ class Header {
           if (isInsideEncodedWord(i)) {
             continue;
           }
-          if (isFoldingPoint(value.codeUnitAt(i))) {
+          if (isFoldingPoint(i)) {
             chunkLength = i - startIndex + 1;
             foundFoldingPoint = true;
             break;
