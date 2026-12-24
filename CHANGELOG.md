@@ -1,3 +1,12 @@
+# v3.0.3
+
+## 🐛 Bug fixes
+
+### IMAP
+- Long attachment file name gets an extra space when the header is folded ([#312](https://github.com/Enough-Software/enough_mail/issues/312))
+
+Thanks to [Vermasaiyam](https://github.com/Vermasaiyam) for contributing fixes to this release.
+
 # v3.0.2
 
 ## 🐛 Bug fixes
