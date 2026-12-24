@@ -1476,7 +1476,11 @@ class Header {
     bool isFoldingPoint(int index) {
       final char = value.codeUnitAt(index);
       if (char == AsciiRunes.runeSpace) {
-        return true;
+        // Unfolding drops the leading white space of a continuation line, so
+        // unstructured text can only be folded at the last space of a run.
+        return !isUnstructured ||
+            index + 1 >= value.length ||
+            value.codeUnitAt(index + 1) != AsciiRunes.runeSpace;
       }
 
       return !isUnstructured &&
@@ -1555,8 +1559,14 @@ class Header {
           }
         }
       }
+      final line = value.substring(startIndex, startIndex + chunkLength);
       buffer
-        ..write(value.substring(startIndex, startIndex + chunkLength).trim())
+        // Only the folded space of unstructured text is written again below.
+        ..write(
+          isUnstructured && line.endsWith(' ')
+              ? line.substring(0, line.length - 1)
+              : line.trim(),
+        )
         ..write('\r\n');
       startIndex += chunkLength;
       if (startIndex < totalLength) {
