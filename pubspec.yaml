@@ -19,7 +19,7 @@ dependencies:
   collection: ^1.19.1
   crypto: ^3.0.6
   encrypter_plus: ^5.1.0
-  enough_convert: ^1.6.0
+  enough_convert: ^1.7.1
   intl: ^0.20.2
   json_annotation: ^4.8.1
   pointycastle: ^4.0.0

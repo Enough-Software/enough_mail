@@ -64,6 +64,10 @@ abstract class MailCodec {
     'iso8859-7': () => const Latin7Codec(allowInvalid: true),
     'iso-8859-8': () => const Latin8Codec(allowInvalid: true),
     'iso8859-8': () => const Latin8Codec(allowInvalid: true),
+    // the -i (logical) and -e (explicit) variants only differ in how the
+    // text direction is meant, the characters are the same as iso-8859-8
+    'iso-8859-8-i': () => const Latin8Codec(allowInvalid: true),
+    'iso-8859-8-e': () => const Latin8Codec(allowInvalid: true),
     'iso-8859-9': () => const Latin9Codec(allowInvalid: true),
     'iso8859-9': () => const Latin9Codec(allowInvalid: true),
     'iso-8859-10': () => const Latin10Codec(allowInvalid: true),
@@ -93,6 +97,9 @@ abstract class MailCodec {
     'windows-1254': () => const Windows1254Codec(allowInvalid: true),
     'cp1254': () => const Windows1254Codec(allowInvalid: true),
     'cp-1254': () => const Windows1254Codec(allowInvalid: true),
+    'windows-1255': () => const Windows1255Codec(allowInvalid: true),
+    'cp1255': () => const Windows1255Codec(allowInvalid: true),
+    'cp-1255': () => const Windows1255Codec(allowInvalid: true),
     'windows-1256': () => const Windows1256Codec(allowInvalid: true),
     'cp1256': () => const Windows1256Codec(allowInvalid: true),
     'cp-1256': () => const Windows1256Codec(allowInvalid: true),
