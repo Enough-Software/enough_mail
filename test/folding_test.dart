@@ -14,4 +14,18 @@ void main() {
 
     expect(rendered, contains('<$longEmail>'));
   });
+
+  test('Should not fold after punctuation inside a quoted string', () {
+    const value =
+        'attachment; filename='
+        '"report[final].version.of.the.quarterly.numbers.for.the.team.pdf"';
+    final buffer = StringBuffer();
+    Header('Content-Disposition', value).render(buffer);
+    final unfolded = buffer.toString().trimRight().replaceAll(
+      RegExp(r'\r\n\t'),
+      ' ',
+    );
+
+    expect(unfolded, 'Content-Disposition: $value');
+  });
 }
