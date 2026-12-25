@@ -28,4 +28,16 @@ void main() {
 
     expect(unfolded, 'Content-Disposition: $value');
   });
+
+  test('Should keep repeated spaces when folding a subject', () {
+    for (final gap in ['  ', '   ']) {
+      for (var offset = 0; offset < 12; offset++) {
+        final subject = '${'a' * (offset + 1)}$gap${'word$gap' * 20}end';
+        final builder = MessageBuilder()..subject = subject;
+        final rendered = builder.buildMimeMessage().renderMessage();
+
+        expect(MimeMessage.parseFromText(rendered).decodeSubject(), subject);
+      }
+    }
+  });
 }
