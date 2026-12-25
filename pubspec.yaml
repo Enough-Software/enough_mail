@@ -1,6 +1,6 @@
 name: enough_mail
 description: "enough_mail - IMAP, POP3, SMTP email library with high/low-level APIs and MIME parsing"
-version: 3.0.3
+version: 3.0.4
 repository: https://github.com/Enough-Software/enough_mail
 topics:
   - email
@@ -19,7 +19,7 @@ dependencies:
   collection: ^1.19.1
   crypto: ^3.0.6
   encrypter_plus: ^5.1.0
-  enough_convert: ^1.7.1
+  enough_convert: ^1.7.2
   intl: ^0.20.2
   json_annotation: ^4.8.1
   pointycastle: ^4.0.0

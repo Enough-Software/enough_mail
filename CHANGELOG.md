@@ -1,3 +1,15 @@
+# v3.0.4
+### MIME encoding and attachments
+
+- Folding `Subject` headers preserves repeated spaces across line breaks. ([#315](https://github.com/Enough-Software/enough_mail/pull/315))
+- Hebrew MIME subjects and bodies decode correctly with Windows-1255 (CP1255), ISO-8859-8-I, and ISO-8859-8-E. ([#316](https://github.com/Enough-Software/enough_mail/pull/316))
+
+## 📦 Dependencies
+
+- Updated `enough_convert` from `^1.6.0` to `^1.7.2` for Windows-1255 support.
+
+Thanks to [Saiyam Verma](https://github.com/Vermasaiyam) and [Hikmetullah Çevik](https://github.com/cleoanka) for contributing fixes and regression tests to this release.
+
 # v3.0.3
 
 ## 🐛 Bug fixes
