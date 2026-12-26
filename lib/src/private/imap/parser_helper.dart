@@ -138,6 +138,9 @@ class ParserHelper {
     return parseHeaderLines(headerLines);
   }
 
+  static final _encodedWord = RegExp(r'=\?[^?\s]+\?[^?\s]+\?[^?\s]*\?=');
+  static final _endsWithEncodedWord = RegExp('${_encodedWord.pattern}\$');
+
   /// Parses the headers from the given [headerLines]
   static HeaderParseResult parseHeaderLines(
     List<String> headerLines, {
@@ -162,9 +165,11 @@ class ParserHelper {
       bodyStartIndex += line.length + 2;
       if (line.startsWith(' ') || (line.startsWith('\t'))) {
         final trimmed = line.trimLeft();
+        // Only join two encoded words without a space, a literal '=' or '?='
+        // at the end of a line is followed by one.
         if (lastLine == null ||
-            !lastLine.endsWith('=') ||
-            !trimmed.startsWith('=')) {
+            !_endsWithEncodedWord.hasMatch(lastLine) ||
+            !trimmed.startsWith(_encodedWord)) {
           buffer.write(' ');
         }
         buffer.write(trimmed);

@@ -1477,10 +1477,14 @@ class Header {
       final char = value.codeUnitAt(index);
       if (char == AsciiRunes.runeSpace) {
         // Unfolding drops the leading white space of a continuation line, so
-        // unstructured text can only be folded at the last space of a run.
+        // unstructured text can only be folded at the last space of a run of
+        // white space.
         return !isUnstructured ||
             index + 1 >= value.length ||
-            value.codeUnitAt(index + 1) != AsciiRunes.runeSpace;
+            !const [
+              AsciiRunes.runeSpace,
+              AsciiRunes.runeTab,
+            ].contains(value.codeUnitAt(index + 1));
       }
 
       return !isUnstructured &&
