@@ -33,7 +33,11 @@ abstract class MailCodec {
   static const String contentTransferEncodingNone = 'none';
 
   // The three groups are the charset, transfer encoding and encoded text.
-  static final _headerEncodingExpression = RegExp(r'=\?(.+?)\?(.+?)\?(.*?)\?=');
+  // Charset and encoding are tokens (RFC 2047 section 2): a literal '=?' in
+  // the text must not swallow the encoded word that follows it.
+  static final _headerEncodingExpression = RegExp(
+    r'=\?([^?=\s]+)\?([^?=\s]+)\?(.*?)\?=',
+  );
   static final _wordSeparator = RegExp(r'^[ \t]*(?:\r\n[ \t]+)*$');
 
   /// UTF8 encoding
