@@ -1,8 +1,18 @@
-# Unreleased
+# v3.0.5
 
 ## 📦 Dependencies
 
 - Delegate email auto-discovery to `enough_mail_discovery` 2.0.0. Existing imports, `Discover` methods, and account JSON stay the same. The discovery dependency requires `xml` 7.x.
+
+## 🐛 Bug fixes
+
+### MIME encoding and attachments
+
+- RFC 2047 encoded words decode correctly after a literal `=?` in a header. ([#317](https://github.com/Enough-Software/enough_mail/pull/317))
+- Folding and unfolding headers preserves tabs and spaces next to `=` and `?=`. ([#318](https://github.com/Enough-Software/enough_mail/pull/318))
+- RFC 2047 encoded words decode correctly when their charset includes an RFC 2231 language tag, such as `US-ASCII*EN`. ([#319](https://github.com/Enough-Software/enough_mail/pull/319))
+
+Thanks to [Saiyam Verma](https://github.com/Vermasaiyam) and [Christopher Zerafa](https://github.com/zerafachris) for contributing fixes and regression tests.
 
 # v3.0.4
 ### MIME encoding and attachments
