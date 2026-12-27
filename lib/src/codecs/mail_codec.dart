@@ -211,13 +211,25 @@ abstract class MailCodec {
     return buffer.toString();
   }
 
+  /// Extracts the lower case charset from the charset field of an encoded
+  /// word, dropping the optional language that RFC 2231 section 5 appends
+  /// after an asterisk, as in `us-ascii*en`.
+  static String _charsetName(String charsetField) {
+    final languageStart = charsetField.indexOf('*');
+
+    return (languageStart == -1
+            ? charsetField
+            : charsetField.substring(0, languageStart))
+        .toLowerCase();
+  }
+
   static void _decodeHeaderImpl(final String input, StringBuffer buffer) {
     final words = _headerEncodingExpression.allMatches(input).iterator;
     var hasWord = words.moveNext();
     var offset = 0;
     while (hasWord) {
       final match = words.current;
-      final characterEncodingName = match[1]!.toLowerCase();
+      final characterEncodingName = _charsetName(match[1]!);
       final decoderName = match[2]!.toLowerCase();
 
       final codec = _charsetCodecsByName[characterEncodingName]?.call();
@@ -256,7 +268,7 @@ abstract class MailCodec {
           break;
         }
       } while (hasWord &&
-          words.current[1]!.toLowerCase() == characterEncodingName &&
+          _charsetName(words.current[1]!) == characterEncodingName &&
           words.current[2]!.toLowerCase() == decoderName &&
           _wordSeparator.hasMatch(
             input.substring(offset, words.current.start),
