@@ -121,5 +121,14 @@ void main() {
         'Eine wichtige Information zu deiner LEGO® Bestellung!',
       );
     });
+
+    test('decode header with a literal =? before an encoded word', () {
+      for (final prefix in ['=? ', '==?. ', '=?= ', 'why =? ']) {
+        expect(
+          MailCodec.decodeHeader('$prefix=?UTF-8?Q?=C3=A9?='),
+          '$prefix\u00e9',
+        );
+      }
+    });
   });
 }
