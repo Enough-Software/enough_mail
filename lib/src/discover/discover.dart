@@ -1,50 +1,42 @@
+import 'package:enough_mail_discovery/enough_mail_discovery.dart' as discovery;
+
 import '../mail/mail_account.dart';
-import '../private/util/discover_helper.dart';
 import 'client_config.dart';
 
-/// Helps discovering email connection settings based on an email address.
-///
-/// Use [discover] to initiate the discovery process.
+/// Helps discover email connection settings based on an email address.
 class Discover {
   Discover._();
 
   /// Tries to discover mail settings for the specified [emailAddress].
   ///
-  /// Optionally set [forceSslConnection] to `true` when not encrypted
-  /// connections should not be allowed.
+  /// Set [forceSslConnection] to `true` to use implicit TLS in the returned
+  /// preferred server settings. This does not change how the configuration
+  /// was fetched; see [ClientConfig.isFromInsecureSource].
   ///
-  /// Set [isLogEnabled] to `true` to output debugging information during
-  /// the discovery process.
+  /// Set [isLogEnabled] to `true` to log the discovery process.
   ///
-  /// You can use the discovered client settings directly or by converting
-  /// them to a [MailAccount] first with calling
-  /// [MailAccount.fromDiscoveredSettings].
+  /// Use the discovered settings directly or convert them to a [MailAccount]
+  /// with [MailAccount.fromDiscoveredSettings].
   static Future<ClientConfig?> discover(
     String emailAddress, {
     bool forceSslConnection = false,
     bool isLogEnabled = false,
-  }) async {
-    final config = await _discover(emailAddress, isLogEnabled);
-    if (forceSslConnection && config != null) {
-      config.enforceSecureSockets();
-    }
+  }) => discovery.Discover.discover(
+    emailAddress,
+    forceSslConnection: forceSslConnection,
+    isLogEnabled: isLogEnabled,
+  );
 
-    return config;
-  }
-
-  /// Tries to complete the specified [partialAccount] information.
+  /// Tries to complete [partialAccount] using its incoming and outgoing hosts.
   ///
-  /// This is useful when mail configuration settings cannot be discovered
-  /// automatically and the user
-  /// only provides some information such as the host domains of the incoming
-  /// and outgoing servers.
-  /// Warning: this method assumes that the host domain has been specified by
-  /// the user and contains a corresponding assert statement.
+  /// Both hostnames must be set. Returns `null` unless both servers need
+  /// discovery and settings can be found for both.
   static Future<MailAccount?> complete(
     MailAccount partialAccount, {
     bool isLogEnabled = false,
   }) async {
     final incoming = partialAccount.incoming.serverConfig;
+    final outgoing = partialAccount.outgoing.serverConfig;
     assert(
       partialAccount.email.isNotEmpty,
       'MailAccount requires email address',
@@ -53,131 +45,40 @@ class Discover {
       incoming.hostname.isNotEmpty,
       'MailAccount required incoming server host to be specified',
     );
-    final outgoing = partialAccount.outgoing.serverConfig;
     assert(
       outgoing.hostname.isNotEmpty,
       'MailAccount required outgoing server host to be specified',
     );
-    final infos = <DiscoverConnectionInfo>[];
-    if (incoming.port == 0 ||
-        incoming.socketType == SocketType.unknown ||
-        incoming.type == ServerType.unknown) {
-      DiscoverHelper.addIncomingVariations(incoming.hostname, infos);
-    }
-    if (outgoing.port == 0 ||
-        outgoing.socketType == SocketType.unknown ||
-        outgoing.type == ServerType.unknown) {
-      DiscoverHelper.addOutgoingVariations(outgoing.hostname, infos);
-    }
-    if (infos.isNotEmpty) {
-      final baseDomain = DiscoverHelper.getDomainFromEmail(
-        partialAccount.email,
-      );
-      final clientConfig = await DiscoverHelper.discoverFromConnections(
-        baseDomain,
-        infos,
-        isLogEnabled: isLogEnabled,
-      );
-      if (clientConfig == null) {
-        _log(
-          'Unable to discover remaining settings from $partialAccount',
-          isLogEnabled,
-        );
-
-        return null;
-      }
-
-      return partialAccount.copyWith(
-        incoming: partialAccount.incoming.copyWith(
-          serverConfig: clientConfig.preferredIncomingServer,
-        ),
-        outgoing: partialAccount.outgoing.copyWith(
-          serverConfig: clientConfig.preferredOutgoingServer,
-        ),
-      );
+    // The legacy completion method only returns a result for a pair of
+    // discovered servers. Leave accounts with one configured side unchanged.
+    if (!_needsDiscovery(incoming) || !_needsDiscovery(outgoing)) {
+      return null;
     }
 
-    return null;
-  }
-
-  static Future<ClientConfig?> _discover(
-    String emailAddress,
-    bool isLogEnabled,
-  ) async {
-    // [1] auto-discover from sub-domain,
-    // compare: https://developer.mozilla.org/en-US/docs/Mozilla/Thunderbird/Autoconfiguration
-    final emailDomain = DiscoverHelper.getDomainFromEmail(emailAddress);
-    var config = await DiscoverHelper.discoverFromAutoConfigSubdomain(
-      emailAddress,
-      domain: emailDomain,
+    final (
+      incoming: discoveredIncoming,
+      outgoing: discoveredOutgoing,
+    ) = await discovery.Discover.probeHosts(
+      incomingHost: incoming.hostname,
+      outgoingHost: outgoing.hostname,
       isLogEnabled: isLogEnabled,
     );
-    if (config == null) {
-      final mxDomain = await DiscoverHelper.discoverMxDomain(emailDomain);
-      _log('mxDomain for [$emailDomain] is [$mxDomain]', isLogEnabled);
-      if (mxDomain != null && mxDomain != emailDomain) {
-        config = await DiscoverHelper.discoverFromAutoConfigSubdomain(
-          emailAddress,
-          domain: mxDomain,
-          isLogEnabled: isLogEnabled,
-        );
-      }
-      //print('querying ISP DB for $mxDomain');
-
-      // [5] auto-discover from Mozilla ISP DB:
-      // https://developer.mozilla.org/en-US/docs/Mozilla/Thunderbird/Autoconfiguration
-      final hasMxDomain = mxDomain != null && mxDomain != emailDomain;
-      config ??= await DiscoverHelper.discoverFromIspDb(
-        emailDomain,
-        isLogEnabled: isLogEnabled,
-      );
-      if (hasMxDomain) {
-        config ??= await DiscoverHelper.discoverFromIspDb(
-          mxDomain,
-          isLogEnabled: isLogEnabled,
-        );
-      }
-
-      // try to guess incoming and outgoing server names based on the domain
-      final domains = hasMxDomain ? [emailDomain, mxDomain] : [emailDomain];
-      config ??= await DiscoverHelper.discoverFromCommonDomains(
-        domains,
-        isLogEnabled: isLogEnabled,
-      );
-    }
-    //print('got config $config for $mxDomain.');
-
-    return _updateDisplayNames(config, emailDomain);
-  }
-
-  static ClientConfig? _updateDisplayNames(
-    ClientConfig? config,
-    String mailDomain,
-  ) {
-    final emailProviders = config?.emailProviders;
-    if (emailProviders != null && emailProviders.isNotEmpty) {
-      for (final provider in emailProviders) {
-        if (provider.displayName != null) {
-          provider.displayName = provider.displayName?.replaceFirst(
-            '%EMAILDOMAIN%',
-            mailDomain,
-          );
-        }
-        if (provider.displayShortName != null) {
-          provider.displayShortName = provider.displayShortName?.replaceFirst(
-            '%EMAILDOMAIN%',
-            mailDomain,
-          );
-        }
-      }
+    if (discoveredIncoming == null || discoveredOutgoing == null) {
+      return null;
     }
 
-    return config;
+    return partialAccount.copyWith(
+      incoming: partialAccount.incoming.copyWith(
+        serverConfig: discoveredIncoming,
+      ),
+      outgoing: partialAccount.outgoing.copyWith(
+        serverConfig: discoveredOutgoing,
+      ),
+    );
   }
 
-  static void _log(String text, bool isLogEnabled) {
-    if (isLogEnabled) {
-      print(text);
-    }
-  }
+  static bool _needsDiscovery(ServerConfig config) =>
+      config.port == 0 ||
+      config.socketType == SocketType.unknown ||
+      config.type == ServerType.unknown;
 }

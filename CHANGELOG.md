@@ -1,3 +1,9 @@
+# Unreleased
+
+## 📦 Dependencies
+
+- Delegate email auto-discovery to `enough_mail_discovery` 2.0.0. Existing imports, `Discover` methods, and account JSON stay the same. The discovery dependency requires `xml` 7.x.
+
 # v3.0.4
 ### MIME encoding and attachments
 
