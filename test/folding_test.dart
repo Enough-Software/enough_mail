@@ -40,4 +40,16 @@ void main() {
       }
     }
   });
+
+  test('Should keep tabs and = signs when folding a subject', () {
+    for (final gap in [' =', '  =', ' ?=', ' \t', '\t \t']) {
+      for (var offset = 0; offset < 12; offset++) {
+        final subject = '${'a' * (offset + 1)}$gap${'w\u00e9$gap' * 20}end';
+        final builder = MessageBuilder()..subject = subject;
+        final rendered = builder.buildMimeMessage().renderMessage();
+
+        expect(MimeMessage.parseFromText(rendered).decodeSubject(), subject);
+      }
+    }
+  });
 }
