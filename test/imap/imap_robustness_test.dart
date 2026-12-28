@@ -106,6 +106,62 @@ void main() {
   });
 
   group('ImapClient', () {
+    test(
+      'a FETCH timeout closes the connection before another FETCH (#321)',
+      () async {
+        final first = client.uidFetchMessage(
+          1,
+          '(UID FLAGS)',
+          responseTimeout: const Duration(milliseconds: 25),
+        );
+        await expectLater(
+          first,
+          throwsA(
+            isA<ImapException>().having((e) => e.message, 'message', 'timeout'),
+          ),
+        );
+
+        final firstTag = mockServer.requests.last.split(' ').first;
+        expect(mockServer.requests.last, contains('UID FETCH 1 '));
+        final second = client.uidFetchMessage(
+          2,
+          '(UID FLAGS)',
+          responseTimeout: const Duration(seconds: 1),
+        );
+        final rejected = expectLater(second, throwsA(isA<ImapException>()));
+        mockServer.writeln(r'* 1 FETCH (UID 1 FLAGS (\Deleted))');
+        mockServer.writeln('$firstTag OK FETCH completed');
+        mockServer.writeln('* 2 FETCH (UID 2 FLAGS ())');
+        mockServer.writeln(
+          'a${int.parse(firstTag.substring(1)) + 1} OK FETCH completed',
+        );
+
+        await rejected;
+        expect(client.isConnected, isFalse);
+        expect(mockServer.requests, isNot(contains(contains('UID FETCH 2 '))));
+      },
+    );
+
+    test('a FETCH timeout also fails commands already queued (#321)', () async {
+      final first = client.uidFetchMessage(
+        1,
+        '(UID FLAGS)',
+        responseTimeout: const Duration(milliseconds: 25),
+      );
+      mockServer.response = null;
+      final firstRejected = expectLater(first, throwsA(isA<ImapException>()));
+      final queuedRejected = expectLater(
+        client.noop(),
+        throwsA(isA<ImapException>()),
+      );
+      // A NOOP would succeed if it were sent after the failed FETCH.
+      await Future<void>.delayed(Duration.zero);
+      mockServer.response = '<tag> OK NOOP completed';
+
+      await Future.wait([firstRejected, queuedRejected]);
+      expect(mockServer.requests, isNot(contains(endsWith(' NOOP\r\n'))));
+    });
+
     test('malformed FETCH data fails the command instead of hanging', () async {
       mockServer.response =
           '* 1 FETCH (UID notanumber RFC822.SIZE x FLAGS (\\Seen ()))\r\n'

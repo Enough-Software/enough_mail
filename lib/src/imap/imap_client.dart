@@ -317,6 +317,9 @@ class ImapClient extends ClientBase {
 
   @override
   void onDataReceived(Uint8List data) {
+    if (!isConnected) {
+      return;
+    }
     try {
       _imapResponseReader.onData(data);
     } catch (e, s) {
@@ -401,6 +404,8 @@ class ImapClient extends ClientBase {
     // is settled before the socket is torn down; otherwise callers awaiting
     // the continuation would hang forever since onConnectionError is not
     // invoked on an expected disconnect.
+    _isInIdleMode = false;
+    _selectedMailbox = null;
     _failPendingIdleContinuation('client disconnected');
     _completePendingTasksWithError('client disconnected');
 
@@ -2677,9 +2682,8 @@ class ImapClient extends ClientBase {
     }
     if (!task.completer.isCompleted) {
       await writeText('DONE');
-      task.completer.timeout(timeout, this);
     }
-    await task.completer.future;
+    await _awaitResponse(task, timeout);
   }
 
   /// Fails any pending [idleStart] completer waiting for `+ idling`. Called
@@ -2968,6 +2972,11 @@ class ImapClient extends ClientBase {
 
       return;
     }
+    if (!isConnected) {
+      _tasks.remove(task.id);
+      task.completer.completeError(ImapException(this, 'not connected'));
+      return;
+    }
     _queue.add(task);
     if (_queue.length == 1) {
       _processQueue();
@@ -2980,9 +2989,11 @@ class ImapClient extends ClientBase {
       final task = _queue[0];
       // print('enough: $logName: process queue task $task');
       await _processTask(task);
-      if (_queue.isNotEmpty) {
-        _queue.removeAt(0);
+      if (_queue.isEmpty || !identical(_queue.first, task)) {
+        // Disconnect or reconnect may have cleared or replaced this queue.
+        return;
       }
+      _queue.removeAt(0);
     }
   }
 
@@ -2999,15 +3010,38 @@ class ImapClient extends ClientBase {
       return;
     }
     try {
-      final timeout = task.command.responseTimeout;
-      task.completer.timeout(timeout, this);
-      await task.completer.future;
+      await _awaitResponse(task, task.command.responseTimeout);
     } catch (e, s) {
       if (!task.completer.isCompleted) {
         // caller needs to handle any errors:
         logApp('ImapClient._processTask: forward error to completer: $e');
         task.completer.completeError(e, s);
       }
+    }
+  }
+
+  Future<void> _awaitResponse(CommandTask task, Duration? timeout) async {
+    final timer = timeout == null
+        ? null
+        : Timer(timeout, () {
+            if (!task.completer.isCompleted) {
+              // Untagged replies have no command ID. After a timeout we cannot
+              // safely send another command on this connection.
+              logApp('Response timeout, closing connection');
+              task.completer.completeError(ImapException(this, 'timeout'));
+              unawaited(
+                disconnect().then((_) {
+                  if (!isConnected) {
+                    fireEvent(ImapConnectionLostEvent(this));
+                  }
+                }),
+              );
+            }
+          });
+    try {
+      await task.completer.future;
+    } finally {
+      timer?.cancel();
     }
   }
 

@@ -265,13 +265,14 @@ abstract class ClientBase {
       isLoggedIn = false;
       _isConnected = false;
       isSocketClosingExpected = true;
+      final socket = _socket;
       try {
         await _socketStreamSubscription.cancel();
       } catch (e) {
         print('unable to cancel subscription $e');
       }
       try {
-        await _socket.close();
+        await socket.close();
       } catch (e) {
         print('unable to close socket $e');
       }
