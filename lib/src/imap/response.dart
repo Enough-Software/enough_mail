@@ -48,8 +48,10 @@ class GenericImapResult {
   UidResponseCode? get responseCodeAppendUid =>
       _parseUidResponseCode('APPENDUID');
 
-  /// Retrieves the COPYUID details after an COPY call,
-  /// compare https://tools.ietf.org/html/rfc4315
+  /// Retrieves the COPYUID details after a COPY call.
+  ///
+  /// Throws [InvalidArgumentException] if either UID sequence exceeds
+  /// [MessageSequence.maxParsedLength]. See RFC 4315.
   UidResponseCode? get responseCodeCopyUid => _parseUidResponseCode('COPYUID');
 
   UidResponseCode? _parseUidResponseCode(String name) {

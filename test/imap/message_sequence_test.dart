@@ -176,6 +176,23 @@ void main() {
         final sequence = MessageSequence.parse('18,7,233:244');
         expect(sequence.toString(), '18,7,233:244');
       });
+      test('applies one expansion budget to the whole sequence (#324)', () {
+        final sequence = MessageSequence.parse(
+          '3:1,5,8:9',
+          maxExpandedLength: 6,
+        );
+        expect(sequence.toList(), [1, 2, 3, 5, 8, 9]);
+        expect(
+          () => MessageSequence.parse('3:1,5,8:9', maxExpandedLength: 5),
+          throwsA(isA<InvalidArgumentException>()),
+        );
+      });
+      test('counts stored entries rather than distinct IDs (#324)', () {
+        expect(
+          () => MessageSequence.parse('1:3,2:4', maxExpandedLength: 5),
+          throwsA(isA<InvalidArgumentException>()),
+        );
+      });
       test('last', () {
         final sequence = MessageSequence.parse('*');
         expect(sequence.toString(), '*');

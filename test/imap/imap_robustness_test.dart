@@ -480,6 +480,21 @@ void main() {
       expect(boxes.first.name, 'Foo');
     });
 
+    test(
+      'COPYUID preserves mapping order across ordinary ranges (#324)',
+      () async {
+        mockServer.response = '<tag> OK [COPYUID 14 2:3,7 8:9,12] done';
+        final copied = await client.uidCopy(
+          MessageSequence.parse('2:3,7', isUidSequence: true),
+          targetMailboxPath: 'Archive',
+        );
+        final mapping = copied.responseCodeCopyUid;
+        expect(mapping?.uidValidity, 14);
+        expect(mapping?.originalSequence?.toList(), [2, 3, 7]);
+        expect(mapping?.targetSequence.toList(), [8, 9, 12]);
+      },
+    );
+
     test('huge VANISHED ranges are rejected without allocating them', () async {
       mockServer.response =
           '* VANISHED (EARLIER) 1:4294967295\r\n'

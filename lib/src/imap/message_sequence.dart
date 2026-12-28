@@ -96,7 +96,28 @@ class MessageSequence {
   /// like `1:10,21,73:79`.
   ///
   /// Set [isUidSequence] to `true` in case this sequence consists of UIDs.
-  MessageSequence.parse(String text, {this.isUidSequence = false}) {
+  /// [maxExpandedLength] can lower the [maxParsedLength] limit on stored
+  /// entries across the entire input, including repeated IDs and ranges.
+  /// Ranges ending in `*` are stored as two entries without expanding them.
+  MessageSequence.parse(
+    String text, {
+    this.isUidSequence = false,
+    int maxExpandedLength = maxParsedLength,
+  }) {
+    RangeError.checkValueInInterval(
+      maxExpandedLength,
+      0,
+      maxParsedLength,
+      'maxExpandedLength',
+    );
+    void checkBudget(int additional) {
+      if (additional > maxExpandedLength - _ids.length) {
+        throw InvalidArgumentException(
+          'sequence exceeds the $maxExpandedLength entry expansion limit',
+        );
+      }
+    }
+
     final chunks = text.split(',');
     if (chunks[0] == 'NIL') {
       _isNilSequence = true;
@@ -105,13 +126,16 @@ class MessageSequence {
       for (final chunk in chunks) {
         final id = int.tryParse(chunk);
         if (id != null) {
+          checkBudget(1);
           add(id);
         } else if (chunk == '*') {
+          checkBudget(1);
           addLast();
         } else if (chunk.endsWith(':*')) {
           final idText = chunk.substring(0, chunk.length - ':*'.length);
           final id = int.tryParse(idText);
           if (id != null) {
+            checkBudget(2);
             addRangeToLast(id);
           } else {
             throw InvalidArgumentException(
@@ -125,9 +149,15 @@ class MessageSequence {
           }
           final start = int.tryParse(chunk.substring(0, colonIndex));
           final end = int.tryParse(chunk.substring(colonIndex + 1));
-          if (start == null || end == null) {
-            throw InvalidArgumentException('expect range in  <$chunk> / $text');
+          if (start == null ||
+              end == null ||
+              start < 1 ||
+              end < 1 ||
+              start > maxId ||
+              end > maxId) {
+            throw InvalidArgumentException('expect valid range in <$chunk>');
           }
+          checkBudget((start - end).abs() + 1);
           addRange(start, end);
         }
       }
@@ -280,6 +310,9 @@ class MessageSequence {
   /// The highest possible message sequence number or UID (RFC 3501
   /// `nz-number`, an unsigned 32 bit integer).
   static const int maxId = 4294967295;
+
+  /// The maximum number of entries materialized when parsing a sequence.
+  static const int maxParsedLength = 1000000;
 
   /// The maximum number of IDs that a single range is expanded to.
   ///
