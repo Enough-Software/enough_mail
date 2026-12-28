@@ -3128,7 +3128,17 @@ class ImapClient extends ClientBase {
   void onUntaggedResponse(ImapResponse imapResponse) {
     final task = _currentCommandTask;
     try {
-      if (task == null || !task.parseUntaggedResponse(imapResponse)) {
+      const vanishedPrefix = 'VANISHED ';
+      final text = imapResponse.parseText;
+      if (text.startsWith(vanishedPrefix) &&
+          !text.startsWith('VANISHED (EARLIER) ')) {
+        // Live expunges are unsolicited updates, not part of a FETCH result.
+        final vanished = MessageSequence.parse(
+          text.substring(vanishedPrefix.length),
+          isUidSequence: true,
+        );
+        fireEvent(ImapVanishedEvent(vanished, this, isEarlier: false));
+      } else if (task == null || !task.parseUntaggedResponse(imapResponse)) {
         log('untagged not handled: [$imapResponse] by task $task');
       }
     } catch (e, s) {

@@ -17,6 +17,8 @@ class FetchParser extends ResponseParser<FetchImapResult> {
   /// Creates a new parser
   FetchParser({required this.isUidFetch});
 
+  static final _fetchPrefix = RegExp(r'^\* (\S+) +FETCH ');
+
   final List<MimeMessage> _messages = <MimeMessage>[];
 
   /// The most recent message that has been parsed
@@ -75,11 +77,15 @@ class FetchParser extends ResponseParser<FetchImapResult> {
     if (firstLine == null) {
       return false;
     }
-    final fetchIndex = firstLine.indexOf(' FETCH ');
+    final fetchPrefix = _fetchPrefix.firstMatch(firstLine);
     lastParsedMessage = null;
-    if (fetchIndex != -1) {
+    if (fetchPrefix != null) {
       // eg "* 2389 FETCH (...)"
-      final sequenceId = parseInt(firstLine, 2, ' ');
+      final sequenceId = parseUntaggedNumber(
+        fetchPrefix.group(1),
+        'FETCH sequence number',
+        max: 0xffffffff,
+      );
       MimeMessage message;
       if (_messages.isNotEmpty && _messages.last.sequenceId == sequenceId) {
         message = _messages.last;
@@ -129,24 +135,25 @@ class FetchParser extends ResponseParser<FetchImapResult> {
           : childValue;
       switch (key) {
         case 'UID':
-          if (hasNext) {
-            message.uid = int.tryParse(children[i + 1].value ?? '');
-            i++;
-          }
+          message.uid = parseUntaggedNumber(
+            hasNext ? children[++i].value : null,
+            'FETCH UID',
+            max: 0xffffffff,
+          );
           break;
         case 'MODSEQ':
-          if (hasNext && (children[i + 1].children?.length == 1)) {
-            message.modSequence = int.tryParse(
-              children[i + 1].children?[0].value ?? '',
-            );
-            i++;
-          }
+          final modSeq = hasNext ? children[++i].children : null;
+          message.modSequence = parseUntaggedNumber(
+            modSeq?.length == 1 ? modSeq!.single.value : null,
+            'FETCH MODSEQ',
+          );
           break;
         case 'FLAGS':
-          message.flags = [
-            for (final flag in child.children ?? <ImapValue>[])
-              if (flag.value != null) flag.value!,
-          ];
+          final flags = child.children;
+          if (flags == null || flags.any((flag) => flag.value == null)) {
+            throw const InvalidUntaggedResult('invalid FETCH FLAGS');
+          }
+          message.flags = [for (final flag in flags) flag.value!];
           break;
         case 'INTERNALDATE':
           if (hasNext) {

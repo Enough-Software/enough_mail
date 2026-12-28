@@ -132,6 +132,7 @@ class CommandTask<T> {
 
   /// Completer for this task
   final Completer<T> completer = Completer<T>();
+  InvalidUntaggedResult? _untaggedError;
   @override
   String toString() => '$id $command';
 
@@ -153,12 +154,24 @@ class CommandTask<T> {
         ..status = ResponseStatus.bad
         ..details = imapResponse.parseText;
     }
+    final untaggedError = _untaggedError;
+    if (untaggedError != null) {
+      throw untaggedError;
+    }
     response.result = parser.parse(imapResponse, response);
 
     return response;
   }
 
   /// Parses the untagged response
-  bool parseUntaggedResponse(ImapResponse details) =>
-      parser.parseUntagged(details, response);
+  bool parseUntaggedResponse(ImapResponse details) {
+    try {
+      return parser.parseUntagged(details, response);
+    } on InvalidUntaggedResult catch (error) {
+      // Keep the command active until the tagged reply so its remaining
+      // untagged data cannot reach the next command in the queue.
+      _untaggedError ??= error;
+      return true;
+    }
+  }
 }

@@ -38,7 +38,7 @@ void main() {
     );
     mockServer = MockImapServer(connection.socketServer);
     connection.socketServer.write(
-      '* OK [CAPABILITY IMAP4rev1 UIDPLUS] IMAP server ready\r\n',
+      '* OK [CAPABILITY IMAP4rev1 UIDPLUS QRESYNC ENABLE] ready\r\n',
     );
     await Future.delayed(const Duration(milliseconds: 15));
     mockServer.response = '<tag> OK LOGIN completed';
@@ -129,12 +129,13 @@ void main() {
           responseTimeout: const Duration(seconds: 1),
         );
         final rejected = expectLater(second, throwsA(isA<ImapException>()));
-        mockServer.writeln(r'* 1 FETCH (UID 1 FLAGS (\Deleted))');
-        mockServer.writeln('$firstTag OK FETCH completed');
-        mockServer.writeln('* 2 FETCH (UID 2 FLAGS ())');
-        mockServer.writeln(
-          'a${int.parse(firstTag.substring(1)) + 1} OK FETCH completed',
-        );
+        mockServer
+          ..writeln(r'* 1 FETCH (UID 1 FLAGS (\Deleted))')
+          ..writeln('$firstTag OK FETCH completed')
+          ..writeln('* 2 FETCH (UID 2 FLAGS ())')
+          ..writeln(
+            'a${int.parse(firstTag.substring(1)) + 1} OK FETCH completed',
+          );
 
         await rejected;
         expect(client.isConnected, isFalse);
@@ -166,15 +167,12 @@ void main() {
       mockServer.response =
           '* 1 FETCH (UID notanumber RFC822.SIZE x FLAGS (\\Seen ()))\r\n'
           '<tag> OK FETCH completed';
-      final result = await client.fetchMessages(
-        MessageSequence.fromId(1),
-        '(UID RFC822.SIZE FLAGS)',
+      await expectLater(
+        client.fetchMessage(1, '(UID RFC822.SIZE FLAGS)'),
+        throwsA(isA<ImapException>()),
       );
-      expect(result.messages, hasLength(1));
-      expect(result.messages.first.uid, isNull);
-      expect(result.messages.first.flags, ['\\Seen']);
 
-      // malformed untagged data is skipped, the command still completes:
+      // Some unrelated parsers still treat malformed untagged data as optional:
       mockServer.response =
           '* THREAD (a)\r\n'
           '<tag> OK THREAD completed';
@@ -190,6 +188,95 @@ void main() {
       // and the connection remains usable:
       mockServer.response = '<tag> OK NOOP completed';
       await client.noop();
+    });
+
+    for (final (item, value) in [
+      ('UID', 'x'),
+      ('MODSEQ', '(y)'),
+      ('FLAGS', r'\Seen'),
+    ]) {
+      test('rejects a malformed FETCH $item (#322)', () async {
+        mockServer.response = '* 1 FETCH ($item $value)\r\n<tag> OK FETCH done';
+        await expectLater(
+          client.uidFetchMessage(1, '($item)'),
+          throwsA(
+            isA<ImapException>().having(
+              (e) => e.message,
+              'message',
+              contains(item),
+            ),
+          ),
+        );
+        mockServer.response =
+            '* 1 FETCH (UID 1 FLAGS ())\r\n<tag> OK FETCH done';
+        final result = await client.uidFetchMessage(1, '(UID FLAGS)');
+        expect(result.messages.single.uid, 1);
+        expect(result.messages.single.flags, isEmpty);
+      });
+    }
+
+    test(
+      'rejects SEARCH with a malformed ID instead of a partial result (#322)',
+      () async {
+        mockServer.response = '* SEARCH 1 x 3\r\n<tag> OK SEARCH done';
+        await expectLater(
+          client.uidSearchMessages(searchCriteria: 'ALL'),
+          throwsA(
+            isA<ImapException>().having(
+              (e) => e.message,
+              'message',
+              contains('SEARCH'),
+            ),
+          ),
+        );
+        mockServer.response =
+            '* SEARCH 1 3 (MODSEQ 42)\r\n<tag> OK SEARCH done';
+        final result = await client.uidSearchMessages(searchCriteria: 'ALL');
+        expect(result.matchingSequence?.toList(), [1, 3]);
+        expect(result.highestModSequence, 42);
+      },
+    );
+
+    test('drains a malformed FETCH through its tagged reply (#322)', () async {
+      final first = client.uidFetchMessage(1, '(UID)');
+      final rejected = expectLater(first, throwsA(isA<ImapException>()));
+      final second = client.uidFetchMessage(2, '(UID)');
+      await Future<void>.delayed(Duration.zero);
+      final firstTag = mockServer.requests.last.split(' ').first;
+
+      client.onDataReceived(_bytes('* 1 FETCH (UID x)\r\n'));
+      await Future<void>.delayed(Duration.zero);
+      expect(mockServer.requests, isNot(contains(contains('UID FETCH 2 '))));
+
+      mockServer.response = '* 2 FETCH (UID 2)\r\n<tag> OK FETCH done';
+      client.onDataReceived(
+        _bytes('* 1 FETCH (UID 1)\r\n$firstTag OK FETCH done\r\n'),
+      );
+      await rejected;
+      expect((await second).messages.map((message) => message.uid), [2]);
+    });
+
+    test('reports live VANISHED during UID FETCH as an event (#322)', () async {
+      mockServer.response = '* ENABLED QRESYNC\r\n<tag> OK ENABLE done';
+      await client.enable(['QRESYNC']);
+      final events = <ImapVanishedEvent>[];
+      final subscription = client.eventStream.listen((event) {
+        if (event is ImapVanishedEvent) {
+          events.add(event);
+        }
+      });
+      addTearDown(subscription.cancel);
+      mockServer.response =
+          '* VANISHED (EARLIER) 6\r\n* VANISHED 7\r\n'
+          '* 1 FETCH (UID 1)\r\n<tag> OK FETCH done';
+      final result = await client.uidFetchMessage(1, '(UID)');
+      await Future<void>.delayed(Duration.zero);
+      expect(result.messages.single.uid, 1);
+      expect(result.vanishedMessagesUidSequence?.toList(), [6]);
+      final live = events.single;
+      expect(live.isEarlier, isFalse);
+      expect(live.vanishedMessages?.isUidSequence, isTrue);
+      expect(live.vanishedMessages?.toList(), [7]);
     });
 
     test('acknowledges an OAUTHBEARER failure challenge (#234)', () async {

@@ -85,15 +85,16 @@ class SearchParser extends ResponseParser<SearchImapResult> {
     for (var i = 0; i < listEntries.length; i++) {
       final entry = listEntries[i];
       if (entry == '(MODSEQ') {
-        i++;
-        final seqEntry = listEntries[i];
-        final modSeqText = seqEntry.substring(0, seqEntry.length - 1);
-        highestModSequence = int.tryParse(modSeqText);
-      } else {
-        final id = int.tryParse(entry);
-        if (id != null) {
-          ids.add(id);
+        if (i != listEntries.length - 2 || !listEntries.last.endsWith(')')) {
+          throw const InvalidUntaggedResult('invalid SEARCH MODSEQ');
         }
+        final seqEntry = listEntries[++i];
+        highestModSequence = parseUntaggedNumber(
+          seqEntry.substring(0, seqEntry.length - 1),
+          'SEARCH MODSEQ',
+        );
+      } else if (entry.isNotEmpty) {
+        ids.add(parseUntaggedNumber(entry, 'SEARCH ID', max: 0xffffffff));
       }
     }
 

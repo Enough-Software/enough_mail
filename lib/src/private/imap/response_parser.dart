@@ -2,6 +2,25 @@ import '../../imap/response.dart';
 import 'imap_response.dart';
 import 'parser_helper.dart';
 
+/// An invalid untagged result that fails its command after the tagged reply.
+class InvalidUntaggedResult extends FormatException {
+  /// Creates an error describing which result could not be parsed.
+  const InvalidUntaggedResult(super.message);
+}
+
+final _decimalPattern = RegExp(r'^[0-9]+$');
+
+/// Parses a positive decimal protocol number without accepting signs or hex.
+int parseUntaggedNumber(String? text, String field, {int? max}) {
+  final value = text != null && _decimalPattern.hasMatch(text)
+      ? int.tryParse(text, radix: 10)
+      : null;
+  if (value == null || value <= 0 || (max != null && value > max)) {
+    throw InvalidUntaggedResult('invalid $field');
+  }
+  return value;
+}
+
 /// Responsible for parsing server responses in form of a single line.
 abstract class ResponseParser<T> {
   /// Parses the final response line, either starting with OK, NO or BAD.
