@@ -1,3 +1,16 @@
+# v3.0.6
+
+## 🐛 Bug fixes
+
+### IMAP
+
+- Close the connection after a response timeout so late replies cannot be mistaken for replies to the next command. ([#321](https://github.com/Enough-Software/enough_mail/issues/321))
+- Report malformed FETCH `UID`, `MODSEQ`, and `FLAGS` values and malformed SEARCH IDs as errors instead of returning partial results. Emit live `VANISHED` events during FETCH. ([#322](https://github.com/Enough-Software/enough_mail/issues/322))
+- Stop printing server response data when client logging is disabled. ([#323](https://github.com/Enough-Software/enough_mail/issues/323))
+- Limit the total number of entries expanded from each `COPYUID` sequence to prevent excessive memory use. ([#324](https://github.com/Enough-Software/enough_mail/issues/324))
+
+Thanks to [nurkert](https://github.com/nurkert) for reporting these issues.
+
 # v3.0.5
 
 ## 📦 Dependencies
