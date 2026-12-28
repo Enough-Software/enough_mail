@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -278,6 +279,36 @@ void main() {
       expect(live.vanishedMessages?.isUidSequence, isTrue);
       expect(live.vanishedMessages?.toList(), [7]);
     });
+
+    for (final (label, suffix) in [
+      ('an unknown item', ')'),
+      ('an unclosed list', ''),
+    ]) {
+      test(
+        'does not print FETCH data with $label when logging is off (#323)',
+        () async {
+          final printed = <String>[];
+          await runZoned(
+            () async {
+              final fetched = client.uidFetchMessage(1, '(UID)');
+              await Future<void>.delayed(Duration.zero);
+              final tag = mockServer.requests.last.split(' ').first;
+              client.onDataReceived(
+                _bytes(
+                  '* 1 FETCH (UID 1 X-EXAMPLE (sample)$suffix\r\n'
+                  '$tag OK FETCH done\r\n',
+                ),
+              );
+              expect((await fetched).messages.single.uid, 1);
+            },
+            zoneSpecification: ZoneSpecification(
+              print: (_, _, _, line) => printed.add(line),
+            ),
+          );
+          expect(printed, isEmpty);
+        },
+      );
+    }
 
     test('acknowledges an OAUTHBEARER failure challenge (#234)', () async {
       mockServer.response =

@@ -102,9 +102,7 @@ class ParserHelper {
     final integers = <int>[];
     for (final text in texts) {
       final number = int.tryParse(text.trim());
-      if (number == null) {
-        print('Warning: unable to parse entry $text in "$details"');
-      } else {
+      if (number != null) {
         integers.add(number);
       }
     }

@@ -3107,9 +3107,7 @@ class ImapClient extends ClientBase {
             }
           }
         } catch (e, s) {
-          print('Unable to complete task ${task.command.logText}: $e $s');
-          print('response: ${imapResponse.parseText}');
-          print('result: ${response.result}');
+          logApp('Unable to complete task ${task.command.logText}: $e $s');
           try {
             task.completer.completeError(ImapException(this, response.details));
           } on Exception {

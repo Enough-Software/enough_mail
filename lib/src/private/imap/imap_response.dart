@@ -159,16 +159,8 @@ class ImapResponse {
             }
             current = next;
           } else if (char == AsciiRunes.runeClosingParentheses) {
-            final lastType = parentheses.pop();
-            final currentParent = current.parent;
-            if (currentParent != null) {
-              current = currentParent;
-            } else {
-              print(
-                'Warning: no parent for closing parentheses, '
-                'last parentheses type $lastType',
-              );
-            }
+            parentheses.pop();
+            current = current.parent ?? current;
           } else if (char != AsciiRunes.runeSpace) {
             isInValue = true;
             separatorChar = AsciiRunes.runeSpace;
@@ -183,11 +175,8 @@ class ImapResponse {
       }
       nextLineIsValueOnly = line.isWithLiteral;
     }
-    if (parentheses.isNotEmpty) {
-      print('Warning - some parentheses have not been closed: $parentheses');
-      print(lines.toString());
-    }
-
+    // Return the tokens collected so far for incomplete lists. The client
+    // already logs the raw response when protocol logging is enabled.
     return ImapValueIterator(root.children ?? []);
   }
 

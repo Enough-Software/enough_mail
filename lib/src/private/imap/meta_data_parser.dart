@@ -26,8 +26,6 @@ class MetaDataParser extends ResponseParser<List<MetaDataEntry>> {
       if (children.length < 4 ||
           children[3].children == null ||
           (children[3].children?.length ?? 0) < 2) {
-        print('METADATA: unable to parse ${imapResponse.parseText}.');
-
         return super.parseUntagged(imapResponse, response);
       }
       final mailboxName = children[2].value;

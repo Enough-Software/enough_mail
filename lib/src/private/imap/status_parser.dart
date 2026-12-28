@@ -54,10 +54,6 @@ class StatusParser extends ResponseParser<Mailbox> {
           case 'HIGHESTMODSEQ':
             box.highestModSequence = value;
             break;
-          default:
-            print(
-              'unexpected STATUS: $entry=${listEntries[i + 1]}\nin $details',
-            );
         }
       }
 

@@ -97,7 +97,7 @@ class FetchParser extends ResponseParser<FetchImapResult> {
       final iterator = imapResponse.iterate();
       for (final value in iterator.values) {
         if (value.value == 'FETCH') {
-          _parseFetch(message, value, imapResponse);
+          _parseFetch(message, value);
         }
       }
 
@@ -119,11 +119,7 @@ class FetchParser extends ResponseParser<FetchImapResult> {
     return super.parseUntagged(imapResponse, response);
   }
 
-  void _parseFetch(
-    MimeMessage message,
-    ImapValue fetchValue,
-    ImapResponse imapResponse,
-  ) {
+  void _parseFetch(MimeMessage message, ImapValue fetchValue) {
     final children = fetchValue.children ?? [];
     for (var i = 0; i < children.length; i++) {
       final child = children[i];
@@ -242,11 +238,6 @@ class FetchParser extends ResponseParser<FetchImapResult> {
               key.endsWith(']')) {
             i++;
             _parseBodyPart(message, key, children[i]);
-          } else {
-            print(
-              'fetch: encountered unexpected/unsupported element '
-              '${child.value} at $i in ${imapResponse.parseText}',
-            );
           }
       }
     }
@@ -511,9 +502,6 @@ class FetchParser extends ResponseParser<FetchImapResult> {
           }
         }
         part.contentDisposition = contentDisposition;
-      } else {
-        print('Unable to parse content disposition from:');
-        print(parts);
       }
     }
 
@@ -745,21 +733,13 @@ class FetchParser extends ResponseParser<FetchImapResult> {
     final mailboxName = _checkForNil(children[2].value);
     final hostName = _checkForNil(children[3].value);
     if (mailboxName == null && hostName == null) {
-      print(
-        'Warning: invalid mail address in $addressValue: '
-        'both mailboxName and hostName are null',
-      );
-
       return null;
     }
     String? personalName = '';
     try {
       personalName = MailCodec.decodeHeader(_checkForNil(children[0].value));
-    } catch (e) {
-      print(
-        'Warning: invalid mail address in $addressValue: '
-        'personalName is invalid: $e',
-      );
+    } catch (_) {
+      // Keep the address even if the display name cannot be decoded.
     }
 
     return MailAddress.fromEnvelope(

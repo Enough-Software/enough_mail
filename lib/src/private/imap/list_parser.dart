@@ -250,9 +250,6 @@ class ListParser extends ResponseParser<List<Mailbox>> {
           case r'\starred':
             boxFlags.add(MailboxFlag.flagged);
             break;
-
-          default:
-            print('encountered unexpected flag: [$flagName]');
         }
       }
     }
