@@ -4,9 +4,12 @@ import 'dart:typed_data';
 
 import '../mime_message.dart';
 import '../private/pop/commands/all_commands.dart';
+import '../private/pop/commands/pop_auth_ntlm_command.dart';
+import '../private/pop/commands/pop_capability_command.dart';
 import '../private/pop/parsers/pop_standard_parser.dart';
 import '../private/pop/pop_command.dart';
 import '../private/util/client_base.dart';
+import '../private/util/ntlm.dart';
 import '../private/util/uint8_list_reader.dart';
 import 'pop_events.dart';
 import 'pop_exception.dart';
@@ -112,6 +115,9 @@ class PopClient extends ClientBase {
     onWriteError: () {
       if (_currentCommand == command) {
         _currentCommand = null;
+        if (command is PopAuthNtlmCommand) {
+          unawaited(disconnect());
+        }
       }
     },
   );
@@ -150,6 +156,45 @@ class PopClient extends ClientBase {
     await sendCommand(PopStartTlsCommand());
     log('STTL: upgrading socket to secure one...', initial: 'A');
     await upgradeToSslSocket();
+    serverInfo.capabilities = null;
+  }
+
+  /// Queries the server's currently advertised POP3 capabilities (`CAPA`).
+  Future<List<String>> capability() async {
+    final capabilities = await sendCommand(PopCapabilityCommand());
+    serverInfo.capabilities = List.unmodifiable(capabilities);
+    return capabilities;
+  }
+
+  /// Authenticates with NTLMv2 over TLS. Accepts `DOMAIN\\user` or a separate
+  /// [domain]. This explicit request also works on servers without `CAPA`.
+  Future<void> authenticateWithNtlm(
+    String userName,
+    String password, {
+    String? domain,
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    final certificate = tlsPeerCertificate;
+    if (certificate == null) {
+      throw createClientError('NTLM requires a TLS connection');
+    }
+    final command = PopAuthNtlmCommand(
+      NtlmExchange(
+        userName,
+        password,
+        domain: domain,
+        certificate: certificate,
+      ),
+    );
+    await sendCommand(command).timeout(
+      timeout,
+      onTimeout: () {
+        unawaited(disconnect());
+        throw createClientError('NTLM authentication timed out');
+      },
+    );
+    isLoggedIn = true;
+    serverInfo.capabilities = null;
   }
 
   /// Logs the user in with the default `USER` and `PASS` commands.
@@ -157,12 +202,14 @@ class PopClient extends ClientBase {
     await sendCommand(PopUserCommand(name));
     await sendCommand(PopPassCommand(password));
     isLoggedIn = true;
+    serverInfo.capabilities = null;
   }
 
   /// Logs the user in with the `APOP` command.
   Future<void> loginWithApop(String name, String password) async {
     await sendCommand(PopApopCommand(name, password, serverInfo.timestamp));
     isLoggedIn = true;
+    serverInfo.capabilities = null;
   }
 
   /// Logs the user in with the given [user] and [accessToken] via OAuth 2.0
@@ -170,6 +217,7 @@ class PopClient extends ClientBase {
   Future<void> authenticateWithOAuth2(String user, String accessToken) async {
     await sendCommand(PopAuthXOAuth2Command(user, accessToken));
     isLoggedIn = true;
+    serverInfo.capabilities = null;
   }
 
   /// Ends the POP session.
@@ -227,6 +275,11 @@ class PopClient extends ClientBase {
 
   /// Sends the specified command to the remote POP server
   Future<T> sendCommand<T>(PopCommand<T> command) {
+    if (_currentCommand != null &&
+        (_currentCommand is PopAuthNtlmCommand ||
+            command is PopAuthNtlmCommand)) {
+      return Future.error(createClientError('Another POP3 command is pending'));
+    }
     _currentCommand = command;
     _currentFirstResponseLine = null;
     _write(() => writeText(command.command, command), command);
@@ -236,12 +289,17 @@ class PopClient extends ClientBase {
 
   /// Processes server responses
   void onServerResponse(List<String> responseTexts) {
+    final command = _currentCommand;
+    final ntlm = command is PopAuthNtlmCommand;
     if (isLogEnabled) {
-      for (final responseText in responseTexts) {
-        log(responseText, isClient: false);
+      if (ntlm) {
+        log('NTLM <redacted>', isClient: false);
+      } else {
+        for (final responseText in responseTexts) {
+          log(responseText, isClient: false);
+        }
       }
     }
-    final command = _currentCommand;
     if (command == null) {
       logApp(
         'ignoring response starting with '
@@ -259,16 +317,28 @@ class PopClient extends ClientBase {
         // the reply to the follow-up has to be read afresh, otherwise the
         // current first line would be dispatched again
         _currentFirstResponseLine = null;
-        _write(() => writeText(commandText), command);
+        _write(
+          () => writeText(commandText, ntlm ? 'NTLM <redacted>' : null),
+          command,
+        );
       } else if (command.isCommandDone(response)) {
         if (response.isFailedStatus) {
-          command.completer.completeError(PopException(this, response));
+          command.completer.completeError(
+            ntlm
+                ? createClientError('NTLM authentication rejected')
+                : PopException(this, response),
+          );
         } else {
           command.completer.complete(response.result);
         }
         _currentCommand = null;
       }
     } catch (e, s) {
+      if (ntlm) {
+        _failCurrentCommand('Invalid NTLM authentication exchange', s);
+        unawaited(disconnect());
+        return;
+      }
       // a malformed server reply must fail the command, not leave it pending
       logApp('Unable to process response: $e $s');
       _failCurrentCommand('unable to process response: $e', s);

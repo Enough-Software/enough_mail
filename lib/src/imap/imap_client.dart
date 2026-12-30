@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:collection/collection.dart' show IterableExtension;
+import 'package:collection/collection.dart'
+    show IterableExtension, ListEquality;
 import 'package:json_annotation/json_annotation.dart';
 
 import '../codecs/date_codec.dart';
@@ -18,6 +19,7 @@ import '../private/imap/imap_response.dart';
 import '../private/imap/imap_response_reader.dart';
 import '../private/imap/response_parser.dart';
 import '../private/util/client_base.dart';
+import '../private/util/ntlm.dart';
 import 'id.dart';
 import 'imap_events.dart';
 import 'imap_exception.dart';
@@ -447,6 +449,50 @@ class ImapClient extends ClientBase {
     return response;
   }
 
+  /// Authenticates with NTLMv2 over TLS. Accepts `DOMAIN\\user` or a separate
+  /// [domain]. The server must advertise `AUTH=NTLM`.
+  Future<List<Capability>> authenticateWithNtlm(
+    String userName,
+    String password, {
+    String? domain,
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    final certificate = tlsPeerCertificate;
+    if (certificate == null) {
+      throw createClientError('NTLM requires a TLS connection');
+    }
+    bool supportsNtlm(List<Capability>? capabilities) =>
+        capabilities?.any(
+          (capability) => capability.name.toUpperCase() == 'AUTH=NTLM',
+        ) ??
+        false;
+    if (!supportsNtlm(serverInfo.capabilities) &&
+        !supportsNtlm(await _capability(timeout))) {
+      throw createClientError('Server does not advertise AUTH=NTLM');
+    }
+    if (!identical(certificate, tlsPeerCertificate) &&
+        !const ListEquality<int>().equals(
+          certificate.der,
+          tlsPeerCertificate?.der,
+        )) {
+      throw createClientError(
+        'TLS connection changed before NTLM authentication',
+      );
+    }
+    final command = _ImapNtlmCommand(
+      NtlmExchange(
+        userName,
+        password,
+        domain: domain,
+        certificate: certificate,
+      ),
+      timeout,
+    );
+    final result = await sendCommand(command, CapabilityParser(serverInfo));
+    isLoggedIn = true;
+    return result;
+  }
+
   /// Logs in the user with the given [user] and [accessToken] via Oauth 2.0.
   ///
   /// Note that the capability 'AUTH=XOAUTH2' needs to be present.
@@ -592,12 +638,14 @@ class ImapClient extends ClientBase {
     return sendCommand(cmd, NamespaceParser());
   }
 
-  /// Checks the capabilities of this server directly
-  Future<List<Capability>> capability() {
+  /// Checks the capabilities of this server directly.
+  Future<List<Capability>> capability() => _capability(defaultResponseTimeout);
+
+  Future<List<Capability>> _capability(Duration? timeout) {
     final cmd = Command(
       'CAPABILITY',
       writeTimeout: defaultWriteTimeout,
-      responseTimeout: defaultResponseTimeout,
+      responseTimeout: timeout,
     );
     final parser = CapabilityParser(serverInfo);
 
@@ -3049,8 +3097,10 @@ class ImapClient extends ClientBase {
   ///
   /// The response is parsed and processed.
   void onServerResponse(ImapResponse imapResponse) {
+    final task = _currentCommandTask;
+    final ntlm = task?.command is _ImapNtlmCommand;
     if (isLogEnabled) {
-      log(imapResponse, isClient: false);
+      log(ntlm ? 'NTLM <redacted>' : imapResponse, isClient: false);
     }
     final line = imapResponse.parseText;
     //final log = imapResponse.toString().replaceAll("\r\n", "<RT><LF>\n");
@@ -3061,9 +3111,16 @@ class ImapClient extends ClientBase {
       // this is an untagged response and can be anything
       imapResponse.parseText = line.substring('* '.length);
       onUntaggedResponse(imapResponse);
-    } else if (line.startsWith('+ ')) {
-      imapResponse.parseText = line.substring('+ '.length);
-      onContinuationResponse(imapResponse);
+    } else if (line == '+' || line.startsWith('+ ')) {
+      imapResponse.parseText = line == '+' ? '' : line.substring(2);
+      unawaited(onContinuationResponse(imapResponse));
+    } else if (ntlm && task != null && !line.startsWith('${task.id} ')) {
+      if (!task.completer.isCompleted) {
+        task.completer.completeError(
+          createClientError('Invalid NTLM authentication exchange'),
+        );
+      }
+      unawaited(disconnect());
     } else {
       onCommandResult(imapResponse);
     }
@@ -3081,11 +3138,42 @@ class ImapClient extends ClientBase {
           _currentCommandTask = null;
         }
         imapResponse.parseText = line.substring(spaceIndex + 1);
+        final command = task.command;
+        if (command is _ImapNtlmCommand) {
+          final text = imapResponse.parseText;
+          final status = text.split(' ').first.toUpperCase();
+          if (status != 'OK' ||
+              text.length < 4 ||
+              !command.exchange.isComplete) {
+            task.completer.completeError(
+              createClientError(
+                status == 'NO' || status == 'BAD'
+                    ? 'NTLM authentication rejected'
+                    : 'Invalid NTLM authentication exchange',
+              ),
+            );
+            if (status != 'NO' && status != 'BAD') {
+              unawaited(disconnect());
+            }
+            return;
+          }
+          imapResponse.parseText = 'OK${text.substring(2)}';
+        }
         final Response<dynamic> response;
         try {
           response = task.parse(imapResponse);
         } catch (e, s) {
           // a parser must never leave the caller hanging: fail the command
+          if (command is _ImapNtlmCommand) {
+            if (!task.completer.isCompleted) {
+              task.completer.completeError(
+                createClientError('Invalid NTLM authentication exchange'),
+                s,
+              );
+            }
+            unawaited(disconnect());
+            return;
+          }
           logApp('Unable to parse response for ${task.command.logText}: $e $s');
           if (!task.completer.isCompleted) {
             task.completer.completeError(
@@ -3137,18 +3225,38 @@ class ImapClient extends ClientBase {
         );
         fireEvent(ImapVanishedEvent(vanished, this, isEarlier: false));
       } else if (task == null || !task.parseUntaggedResponse(imapResponse)) {
-        log('untagged not handled: [$imapResponse] by task $task');
+        if (task?.command is! _ImapNtlmCommand) {
+          log('untagged not handled: [$imapResponse] by task $task');
+        }
       }
     } catch (e, s) {
       // malformed untagged data must not abort the processing of the
       // remaining server responses
-      logApp('Unable to parse untagged response [$imapResponse]: $e $s');
+      if (task?.command is! _ImapNtlmCommand) {
+        logApp('Unable to parse untagged response [$imapResponse]: $e $s');
+      }
     }
   }
 
   /// Handles an continuation response from the server
-  Future onContinuationResponse(ImapResponse imapResponse) async {
-    final cmd = _currentCommandTask?.command;
+  Future<void> onContinuationResponse(ImapResponse imapResponse) async {
+    final task = _currentCommandTask;
+    final cmd = task?.command;
+    if (cmd is _ImapNtlmCommand && task != null) {
+      try {
+        final response = cmd.exchange.next(imapResponse.parseText);
+        await writeText(response, 'NTLM <redacted>', cmd.writeTimeout);
+      } catch (_, stackTrace) {
+        if (!task.completer.isCompleted) {
+          task.completer.completeError(
+            createClientError('Invalid NTLM authentication exchange'),
+            stackTrace,
+          );
+          await disconnect();
+        }
+      }
+      return;
+    }
     if (cmd != null) {
       final rawData = cmd.getRawContinuationResponse();
       if (rawData != null) {
@@ -3234,4 +3342,15 @@ class ImapClient extends ClientBase {
 
   @override
   Exception createClientError(String message) => ImapException(this, message);
+}
+
+class _ImapNtlmCommand extends Command {
+  _ImapNtlmCommand(this.exchange, Duration timeout)
+    : super(
+        'AUTHENTICATE NTLM',
+        writeTimeout: timeout,
+        responseTimeout: timeout,
+      );
+
+  final NtlmExchange exchange;
 }

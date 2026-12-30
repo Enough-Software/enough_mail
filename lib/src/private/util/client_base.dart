@@ -75,6 +75,15 @@ abstract class ClientBase {
   /// Ist the client currently connected?
   bool get isConnected => _isConnected;
 
+  /// The current TLS peer certificate, including after a STARTTLS upgrade.
+  X509Certificate? get tlsPeerCertificate {
+    if (!_isConnected) {
+      return null;
+    }
+    final socket = _socket;
+    return socket is SecureSocket ? socket.peerCertificate : null;
+  }
+
   /// Handles unverifiable certificates.
   ///
   /// The handler receives the [X509Certificate], and can inspect it and decide

@@ -1,3 +1,7 @@
+# Unreleased
+
+- Add opt-in NTLMv2 authentication over TLS for SMTP, IMAP and POP3. ([#189](https://github.com/Enough-Software/enough_mail/issues/189))
+
 # v3.0.6
 
 ## 🐛 Bug fixes

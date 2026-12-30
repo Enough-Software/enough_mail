@@ -36,3 +36,4 @@ dev_dependencies:
 
 false_secrets:
   - /test/mail_signature_test.dart
+  - /test/fixtures/ntlm/localhost-key.pem

@@ -12,7 +12,7 @@ import '../smtp/smtp_client.dart';
 part 'mail_authentication.g.dart';
 
 /// Contains an authentication for a mail service
-/// Compare [PlainAuthentication] and [OauthAuthentication] for implementations.
+/// See [PlainAuthentication], [OauthAuthentication] and [NtlmAuthentication].
 abstract class MailAuthentication {
   /// Creates a new authentication with the given [typeName]
   const MailAuthentication(this.authentication);
@@ -23,6 +23,8 @@ abstract class MailAuthentication {
     switch (authentication) {
       case 'plain':
         return PlainAuthentication.fromJson(json);
+      case 'ntlm':
+        return NtlmAuthentication.fromJson(json);
       case 'oauth':
       case 'oauth2':
         return OauthAuthentication.fromJson(json);
@@ -163,6 +165,77 @@ class PlainAuthentication extends UserNameBasedAuthentication {
   /// Copies this authentication with the given values
   PlainAuthentication copyWith({String? userName, String? password}) =>
       PlainAuthentication(userName ?? this.userName, password ?? this.password);
+}
+
+/// Explicit NTLMv2 authentication for legacy servers over TLS.
+class NtlmAuthentication extends UserNameBasedAuthentication {
+  /// Creates NTLM credentials. Use [domain] or a `DOMAIN\\user` login name.
+  const NtlmAuthentication(String userName, this.password, {this.domain})
+    : super(userName, Authentication.ntlm);
+
+  /// Restores credentials from JSON. Only persist this JSON securely.
+  factory NtlmAuthentication.fromJson(Map<String, dynamic> json) =>
+      NtlmAuthentication(
+        json['userName'] as String,
+        json['password'] as String,
+        domain: json['domain'] as String?,
+      );
+
+  /// The account password.
+  final String password;
+
+  /// The optional Windows domain, independent of the mail server hostname.
+  final String? domain;
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'authentication': typeName,
+    'typeName': typeName,
+    'userName': userName,
+    'password': password,
+    if (domain != null) 'domain': domain,
+  };
+
+  @override
+  Future<void> authenticate(
+    ServerConfig serverConfig, {
+    ImapClient? imap,
+    PopClient? pop,
+    SmtpClient? smtp,
+  }) async {
+    switch (serverConfig.type) {
+      case ServerType.imap:
+        await imap
+            .toValueOrThrow('no [ImapClient] found')
+            .authenticateWithNtlm(userName, password, domain: domain);
+      case ServerType.pop:
+        await pop
+            .toValueOrThrow('no [PopClient] found')
+            .authenticateWithNtlm(userName, password, domain: domain);
+      case ServerType.smtp:
+        await smtp
+            .toValueOrThrow('no [SmtpClient] found')
+            .authenticateWithNtlm(userName, password, domain: domain);
+      default:
+        throw InvalidArgumentException(
+          'Unknown server type ${serverConfig.typeName}',
+        );
+    }
+  }
+
+  @override
+  NtlmAuthentication copyWithUserName(String userName) =>
+      NtlmAuthentication(userName, password, domain: domain);
+
+  @override
+  bool operator ==(Object other) =>
+      other is NtlmAuthentication &&
+      other.userName == userName &&
+      other.password == password &&
+      other.domain == domain;
+
+  @override
+  int get hashCode => Object.hash(userName, password, domain);
 }
 
 /// Contains an OAuth compliant token

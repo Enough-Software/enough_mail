@@ -6,8 +6,10 @@ import '../mail_address.dart';
 import '../mime_data.dart';
 import '../mime_message.dart';
 import '../private/smtp/commands/all_commands.dart';
+import '../private/smtp/commands/smtp_auth_ntlm_command.dart';
 import '../private/smtp/smtp_command.dart';
 import '../private/util/client_base.dart';
+import '../private/util/ntlm.dart';
 import '../private/util/uint8_list_reader.dart';
 import 'smtp_events.dart';
 import 'smtp_exception.dart';
@@ -82,6 +84,9 @@ enum AuthMechanism {
   ///
   /// Compare https://tools.ietf.org/html/rfc6750.
   xoauth2,
+
+  /// NTLMv2 authentication over TLS.
+  ntlm,
 }
 
 /// Low-level SMTP library for Dart
@@ -171,13 +176,13 @@ class SmtpClient extends ClientBase {
   }
 
   /// Fails the current command, if any, with a client error [message]
-  void _failCurrentCommand(String message) {
+  void _failCurrentCommand(String message, [StackTrace? stackTrace]) {
     final command = _currentCommand;
     _currentCommand = null;
     if (command != null && !command.completer.isCompleted) {
       command.completer.completeError(
         createClientError(message),
-        StackTrace.current,
+        stackTrace ?? StackTrace.current,
       );
     }
   }
@@ -190,6 +195,9 @@ class SmtpClient extends ClientBase {
         onWriteError: () {
           if (_currentCommand == command) {
             _currentCommand = null;
+            if (command is SmtpAuthNtlmCommand) {
+              unawaited(disconnect());
+            }
           }
         },
       );
@@ -250,18 +258,20 @@ class SmtpClient extends ClientBase {
     for (final line in result.responseLines) {
       if (line.code == 250) {
         serverInfo.capabilities.add(line.message);
-        if (line.message.startsWith('AUTH ')) {
-          if (line.message.contains('PLAIN')) {
-            serverInfo.authMechanisms.add(AuthMechanism.plain);
-          }
-          if (line.message.contains('LOGIN')) {
-            serverInfo.authMechanisms.add(AuthMechanism.login);
-          }
-          if (line.message.contains('CRAM-MD5')) {
-            serverInfo.authMechanisms.add(AuthMechanism.cramMd5);
-          }
-          if (line.message.contains('XOAUTH2')) {
-            serverInfo.authMechanisms.add(AuthMechanism.xoauth2);
+        final tokens = line.message.toUpperCase().split(RegExp(r'[ \t]+'));
+        if (tokens.first == 'AUTH') {
+          for (final token in tokens.skip(1)) {
+            final mechanism = switch (token) {
+              'PLAIN' => AuthMechanism.plain,
+              'LOGIN' => AuthMechanism.login,
+              'CRAM-MD5' => AuthMechanism.cramMd5,
+              'XOAUTH2' => AuthMechanism.xoauth2,
+              'NTLM' => AuthMechanism.ntlm,
+              _ => null,
+            };
+            if (mechanism != null && !serverInfo.supportsAuth(mechanism)) {
+              serverInfo.authMechanisms.add(mechanism);
+            }
           }
         } else if (line.message.startsWith('SIZE ')) {
           final maxSizeText = line.message.substring('SIZE '.length);
@@ -507,9 +517,45 @@ class SmtpClient extends ClientBase {
       case AuthMechanism.xoauth2:
         command = SmtpAuthXOauth2Command(name, password);
         break;
+      case AuthMechanism.ntlm:
+        return authenticateWithNtlm(name, password);
     }
 
     return sendCommand(command);
+  }
+
+  /// Authenticates with NTLMv2 over TLS. Accepts `DOMAIN\\user` or a separate
+  /// [domain]. Run [ehlo] first; [startTls] refreshes it automatically.
+  Future<SmtpResponse> authenticateWithNtlm(
+    String userName,
+    String password, {
+    String? domain,
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    final certificate = tlsPeerCertificate;
+    if (certificate == null) {
+      throw createClientError('NTLM requires a TLS connection');
+    }
+    if (!serverInfo.supportsAuth(AuthMechanism.ntlm)) {
+      throw createClientError('Server does not advertise AUTH NTLM');
+    }
+    final command = SmtpAuthNtlmCommand(
+      NtlmExchange(
+        userName,
+        password,
+        domain: domain,
+        certificate: certificate,
+      ),
+    );
+    final response = await sendCommand(command).timeout(
+      timeout,
+      onTimeout: () {
+        unawaited(disconnect());
+        throw createClientError('NTLM authentication timed out');
+      },
+    );
+    isLoggedIn = true;
+    return response;
   }
 
   /// Signs the user out and terminates the connection
@@ -523,6 +569,11 @@ class SmtpClient extends ClientBase {
 
   /// Sends the command to the server
   Future<SmtpResponse> sendCommand(SmtpCommand command) {
+    if (_currentCommand != null &&
+        (_currentCommand is SmtpAuthNtlmCommand ||
+            command is SmtpAuthNtlmCommand)) {
+      return Future.error(createClientError('Another SMTP command is pending'));
+    }
     final text = command.command;
     _currentCommand = command;
     _write(() => writeText(text, command), command);
@@ -532,28 +583,42 @@ class SmtpClient extends ClientBase {
 
   /// Handles server responses
   void onServerResponse(List<String> responseTexts) {
+    final cmd = _currentCommand;
+    final ntlm = cmd is SmtpAuthNtlmCommand;
     if (isLogEnabled) {
-      for (final responseText in responseTexts) {
-        log(responseText, isClient: false);
+      if (ntlm) {
+        log('NTLM <redacted>', isClient: false);
+      } else {
+        for (final responseText in responseTexts) {
+          log(responseText, isClient: false);
+        }
       }
     }
-    final cmd = _currentCommand;
     if (cmd != null) {
       try {
         // parse inside the guard so that a malformed server reply fails the
         // pending command instead of leaving its completer hanging forever
+        if (ntlm && responseTexts.any((line) => !_ntlmReply.hasMatch(line))) {
+          throw const FormatException('Malformed SMTP NTLM reply');
+        }
         final response = SmtpResponse(responseTexts);
         final next = cmd.next(response);
         final text = next?.text;
         final data = next?.data;
         if (text != null) {
-          _write(() => writeText(text), cmd);
+          _write(() => writeText(text, ntlm ? 'NTLM <redacted>' : null), cmd);
         } else if (data != null) {
           _write(() => writeData(data), cmd);
         } else if (cmd.isCommandDone(response)) {
           final result = cmd.failureResponse ?? response;
           if (result.isFailedStatus) {
-            cmd.completer.completeError(SmtpException(this, result));
+            cmd.completer.completeError(
+              ntlm
+                  ? createClientError(
+                      'NTLM authentication rejected (${result.code})',
+                    )
+                  : SmtpException(this, result),
+            );
           } else {
             cmd.completer.complete(result);
           }
@@ -561,12 +626,22 @@ class SmtpClient extends ClientBase {
           _currentCommand = null;
         }
       } catch (exception, stackTrace) {
+        if (ntlm) {
+          _failCurrentCommand(
+            'Invalid NTLM authentication exchange',
+            stackTrace,
+          );
+          unawaited(disconnect());
+          return;
+        }
         log('Error proceeding to nextCommand: $exception');
         _currentCommand?.completer.completeError(exception, stackTrace);
         _currentCommand = null;
       }
     }
   }
+
+  static final _ntlmReply = RegExp(r'^\d{3}(?:[ -].*)?$');
 
   @override
   Exception createClientError(String message) =>

@@ -47,4 +47,15 @@ class PopServerInfo {
 
   /// The timestamp value
   final String timestamp;
+
+  /// The most recent CAPA result, if queried in the current connection state.
+  List<String>? capabilities;
+
+  /// Whether CAPA advertised NTLM as a SASL mechanism.
+  bool get supportsNtlm =>
+      capabilities?.any((line) {
+        final tokens = line.trim().toUpperCase().split(RegExp(r'[ \t]+'));
+        return tokens.first == 'SASL' && tokens.skip(1).contains('NTLM');
+      }) ??
+      false;
 }

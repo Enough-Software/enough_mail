@@ -344,6 +344,36 @@ Transfer encodings:
 * [Quoted-Printable (Q)](https://tools.ietf.org/html/rfc2045#section-6.7)
 * [Base-64 (base64)](https://tools.ietf.org/html/rfc2045#section-6.8)
 
+### Supported authentication schemes
+
+| Scheme | IMAP | SMTP | POP3 |
+| --- | --- | --- | --- |
+| Password | `LOGIN` command | `AUTH PLAIN`, `AUTH LOGIN`, `AUTH CRAM-MD5` | `USER` / `PASS`, `APOP` |
+| OAuth 2.0 | `XOAUTH2`, `OAUTHBEARER` | `XOAUTH2` | `XOAUTH2` |
+| NTLMv2 | `AUTHENTICATE NTLM` | `AUTH NTLM` | `AUTH NTLM` |
+
+`MailClient` uses `PlainAuthentication` for password login, `OauthAuthentication` for `XOAUTH2`, and `NtlmAuthentication` for NTLMv2. POP3 `APOP` and IMAP `OAUTHBEARER` are available through the low-level clients. All three low-level clients also support TLS client certificates (mutual TLS) through `SecurityContext`.
+
+#### NTLM for legacy Exchange servers
+
+NTLMv2 is opt-in and requires TLS, either implicit TLS or STARTTLS (STLS for POP3). For `MailClient`, pass `NtlmAuthentication` to `MailAccount.fromManualSettingsWithAuth`:
+
+```dart
+final account = MailAccount.fromManualSettingsWithAuth(
+  name: 'Work',
+  email: 'user@example.com',
+  incomingHost: 'exchange.example.com',
+  outgoingHost: 'exchange.example.com',
+  auth: NtlmAuthentication('user', password, domain: 'EXAMPLE'),
+  outgoingPort: 587,
+  outgoingSocketType: SocketType.starttls,
+);
+```
+
+This uses NTLM for IMAP and SMTP. For POP3, set `incomingType: ServerType.pop` and `incomingPort: 995`. To use NTLM only for SMTP, pass it as `outgoingAuth` instead and keep the incoming authentication in `auth`.
+
+All three low-level clients also offer `authenticateWithNtlm()`. SMTP requires `EHLO` first and refreshes it after STARTTLS. IMAP checks for `AUTH=NTLM`; POP3 can query `capability()` to inspect `serverInfo.supportsNtlm`, but explicit authentication also works on servers without `CAPA`.
+
 ### To do
 * Compare [issues](https://github.com/Enough-Software/enough_mail/issues)
 
