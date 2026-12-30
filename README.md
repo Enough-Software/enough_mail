@@ -354,6 +354,30 @@ Transfer encodings:
 
 `MailClient` uses `PlainAuthentication` for password login, `OauthAuthentication` for `XOAUTH2`, and `NtlmAuthentication` for NTLMv2. POP3 `APOP` and IMAP `OAUTHBEARER` are available through the low-level clients. All three low-level clients also support TLS client certificates (mutual TLS) through `SecurityContext`.
 
+#### Username and password login
+
+If your provider allows password-based login, pass `PlainAuthentication` to `MailClient`. Use TLS, and supply an app password if your provider requires one.
+
+```dart
+final account = MailAccount.fromManualSettingsWithAuth(
+  name: 'Work',
+  email: email,
+  incomingHost: 'imap.example.com',
+  outgoingHost: 'smtp.example.com',
+  auth: PlainAuthentication(email, password),
+  outgoingPort: 587,
+  outgoingSocketType: SocketType.starttls,
+);
+final mailClient = MailClient(account);
+await mailClient.connect();
+```
+
+With the low-level API, call `login` on an IMAP client already connected over TLS:
+
+```dart
+await imapClient.login(email, password);
+```
+
 #### OAuth 2.0 login (XOAUTH2)
 
 Use your OAuth provider's SDK or authorization flow to obtain a mail-scoped **access token**, not an ID token. For Gmail, request the `https://mail.google.com/` scope ([Gmail XOAUTH2 documentation](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol)). `enough_mail` uses the token to log in; your app handles authorization and token refresh.
