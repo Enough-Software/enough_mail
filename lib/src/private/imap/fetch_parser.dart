@@ -18,6 +18,10 @@ class FetchParser extends ResponseParser<FetchImapResult> {
   FetchParser({required this.isUidFetch});
 
   static final _fetchPrefix = RegExp(r'^\* (\S+) +FETCH ');
+  static final _bodySection = RegExp(r'^BODY\[', caseSensitive: false);
+  static final _numberedHeaderSection = RegExp(
+    r'^(?:[1-9][0-9]*\.)+(?:HEADER(?:$|\.FIELDS(?:\.NOT)? \()|MIME$)',
+  );
 
   final List<MimeMessage> _messages = <MimeMessage>[];
 
@@ -126,8 +130,8 @@ class FetchParser extends ResponseParser<FetchImapResult> {
       final hasNext = i < children.length - 1;
       final childValue = child.value;
       // a partial fetch response is named e.g. BODY[]<0> or BODY[1]<1024>
-      final key = childValue != null && childValue.startsWith('BODY[')
-          ? _removePartialRange(childValue)
+      final key = childValue != null && _bodySection.hasMatch(childValue)
+          ? _removePartialRange(childValue).toUpperCase()
           : childValue;
       switch (key) {
         case 'UID':
@@ -253,37 +257,35 @@ class FetchParser extends ResponseParser<FetchImapResult> {
     return index == -1 ? value : value.substring(0, index);
   }
 
-  /// Parse a body part
-  ///
-  /// parses elements starting with `BODY[`, excluding `BODY[]` and
-  /// `BODY[HEADER]` which are handled separately
-  /// e.g. `BODY[0]` or `BODY[HEADER.FIELDS (REFERENCES)]`
   void _parseBodyPart(
     MimeMessage message,
     String bodyPartDefinition,
     ImapValue imapValue,
   ) {
-    // this matches
-    // BODY[HEADER.FIELDS (name1,name2)], as well as
-    // BODY[HEADER.FIELDS.NOT (name1,name2)]
-    if (bodyPartDefinition.startsWith('BODY[HEADER.FIELDS')) {
+    final fetchId = bodyPartDefinition.substring(
+      'BODY['.length,
+      bodyPartDefinition.length - 1,
+    );
+    if (fetchId.startsWith('HEADER.FIELDS')) {
       _parseBodyHeader(message, imapValue);
-    } else {
-      const startIndex = 'BODY['.length;
-      final endIndex = bodyPartDefinition.length - 1;
-      final fetchId = bodyPartDefinition.substring(startIndex, endIndex);
-      final part = MimePart();
-      final value = imapValue.value;
-      final data = imapValue.data;
-      if (value != null) {
-        part.mimeData = TextMimeData(value, containsHeader: false);
-      } else if (data != null) {
-        part.mimeData = BinaryMimeData(data, containsHeader: false);
-      }
-      part.parse();
-      //print('$fetchId: results in [${imapValue.value}]');
-      message.setPart(fetchId.replaceFirst('.HEADER', ''), part);
+      return;
     }
+
+    final containsHeader = _numberedHeaderSection.hasMatch(fetchId);
+    final part = MimePart();
+    final data = imapValue.data;
+    final value = imapValue.value;
+    if (data != null) {
+      part.mimeData = BinaryMimeData(
+        containsHeader ? _normaliseLineEndings(data) : data,
+        containsHeader: containsHeader,
+      );
+    } else if (value != null) {
+      part.mimeData = TextMimeData(value, containsHeader: containsHeader);
+    }
+    part.parse();
+    // BODY[4.2], BODY[4.2.HEADER] and BODY[4.2.TEXT] are distinct sections.
+    message.setPart(fetchId, part);
   }
 
   void _parseBodyFull(MimeMessage message, ImapValue bodyValue) {

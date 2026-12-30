@@ -75,6 +75,30 @@ void main() {
     },
   );
 
+  test('fetchMessagePart returns a nested message header (#142)', () async {
+    const header = 'Subject: Embedded message\r\n\r\n';
+    server.reply = (tag, command) {
+      if (command != 'UID FETCH 4711 (BODY[1.HEADER])') {
+        return null;
+      }
+      return '* 1 FETCH (UID 4711 BODY[1.HEADER] {${header.length}}\r\n'
+          '$header)\r\n$tag OK FETCH completed\r\n';
+    };
+    await client.connect();
+    await client.selectInbox();
+    final structure = BodyPart()..addPart().encoding = '7BIT';
+    final message = MimeMessage()
+      ..uid = 4711
+      ..body = structure;
+    final part = await client.fetchMessagePart(message, '1.HEADER');
+
+    expect(part.getHeaderValue('subject'), 'Embedded message');
+    expect(part.getHeaderValue('content-transfer-encoding'), isNull);
+    expect(message.getPart('1.HEADER'), same(part));
+    expect(message.getPart('1'), isNull);
+    expect(message.decodeSubject(), isNull);
+  });
+
   test('reads message counts from SELECT rather than LIST (#259)', () async {
     await client.connect();
     final imap = client.lowLevelIncomingMailClient as ImapClient;

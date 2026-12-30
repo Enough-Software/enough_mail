@@ -1127,6 +1127,8 @@ class MimeMessage extends MimePart {
 
   /// Retrieves the part with the specified [fetchId].
   ///
+  /// Fetched IMAP sections such as `4.2.HEADER`, `4.2.TEXT` and `4.1.MIME`
+  /// are stored separately from the corresponding numbered parts.
   /// Returns null if the part has not been loaded (yet).
   ///
   /// Throws a [InvalidArgumentException] when the [fetchId] is empty.
@@ -1136,29 +1138,25 @@ class MimeMessage extends MimePart {
         'Invalid empty fetchId in MimeMessage.getPart(fetchId).',
       );
     }
-    final partsByFetchId = _individualParts;
-    if (partsByFetchId != null) {
-      final part = partsByFetchId[fetchId];
-      if (part != null) {
-        return part;
-      }
+    final section = fetchId.toUpperCase();
+    final part = _individualParts?[section];
+    if (part != null) {
+      return part;
     }
-    final idParts = fetchId.split('.').map<int?>(int.tryParse);
+    if (section == 'HEADER' || section.startsWith('HEADER.FIELDS')) {
+      return headers == null ? null : this;
+    }
+    if (section == 'TEXT') {
+      return mimeData == null ? null : this;
+    }
+    // BODYSTRUCTURE can expose an intermediate .TEXT in a numeric path.
+    // A terminal section selector is not a path and has no tree fallback.
+    final path = section.replaceAll('.TEXT.', '.');
     MimePart parent = this;
-    var warningGiven = false;
-    for (final id in idParts) {
-      if (id == null) {
-        if (!warningGiven) {
-          print(
-            'Warning: unable to retrieve individual parts from '
-            'fetchId [$fetchId] (in MimeMessage.getPart(fetchId)).',
-          );
-          warningGiven = true;
-        }
-        continue;
-      }
+    for (final component in path.split('.')) {
+      final id = int.tryParse(component, radix: 10);
       final parts = parent.parts;
-      if (parts == null || parts.length < id) {
+      if (id == null || id < 1 || parts == null || parts.length < id) {
         // this mime message is not fully loaded
         return null;
       }
@@ -1213,7 +1211,12 @@ class MimeMessage extends MimePart {
   /// call [getPart(fetchId)] to retrieve a part.
   void setPart(String fetchId, MimePart part) {
     _individualParts ??= <String, MimePart>{};
-    final existing = body?.getChildPart(fetchId);
+    final section = fetchId.toUpperCase();
+    // The embedded message's header does not inherit the enclosing part's
+    // MIME type or transfer encoding through getChildPart's .HEADER alias.
+    final existing = section.endsWith('.HEADER')
+        ? null
+        : body?.getChildPart(section);
     if (existing != null) {
       part._contentTypeHeader ??=
           part.getHeaderContentType() ?? existing.contentType;
@@ -1226,7 +1229,7 @@ class MimeMessage extends MimePart {
         );
       }
     }
-    _individualParts?[fetchId] = part;
+    _individualParts?[section] = part;
   }
 
   /// Puts all parts of this message into a flat sequential list.

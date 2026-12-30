@@ -1,5 +1,6 @@
 # Unreleased
 
+- Parse and retrieve nested IMAP body sections such as `4.2.HEADER`, `4.2.TEXT`, and `4.1.MIME` separately from the numbered part. ([#142](https://github.com/Enough-Software/enough_mail/issues/142))
 - Add opt-in NTLMv2 authentication over TLS for SMTP, IMAP and POP3. ([#189](https://github.com/Enough-Software/enough_mail/issues/189))
 
 # v3.0.6

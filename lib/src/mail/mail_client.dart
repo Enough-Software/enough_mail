@@ -783,7 +783,8 @@ class MailClient {
   /// This can be useful when you have specified an automatic download
   /// limit with `downloadSizeLimit` in the MailClient's constructor and want
   /// to download an individual attachment, for example. For a numbered MIME
-  /// part, the headers are fetched together with the body.
+  /// part, the headers are fetched together with the body. A section such as
+  /// `4.2.HEADER` or `4.1.MIME` returns a part with just the requested headers.
   /// Note that this is only possible when the user is connected via IMAP and
   /// not via POP.
   ///
@@ -2488,9 +2489,9 @@ class _IncomingImapClient extends _IncomingMailClient {
           );
         }
         if (mimeId != null) {
-          final headerBytes = fetched.getPart(mimeId)?.decodeContentBinary();
-          if (headerBytes != null) {
-            part.headers = MimeMessage.parseFromData(headerBytes).headers;
+          final headers = fetched.getPart(mimeId)?.headers;
+          if (headers != null) {
+            part.headers = headers;
           }
         }
         message.setPart(fetchId, part);
