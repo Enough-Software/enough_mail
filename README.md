@@ -354,6 +354,38 @@ Transfer encodings:
 
 `MailClient` uses `PlainAuthentication` for password login, `OauthAuthentication` for `XOAUTH2`, and `NtlmAuthentication` for NTLMv2. POP3 `APOP` and IMAP `OAUTHBEARER` are available through the low-level clients. All three low-level clients also support TLS client certificates (mutual TLS) through `SecurityContext`.
 
+#### OAuth 2.0 login (XOAUTH2)
+
+Use your OAuth provider's SDK or authorization flow to obtain a mail-scoped **access token**, not an ID token. For Gmail, request the `https://mail.google.com/` scope ([Gmail XOAUTH2 documentation](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol)). `enough_mail` uses the token to log in; your app handles authorization and token refresh.
+
+With the high-level API, pass the token as `OauthAuthentication`. In this example, `retrieveOauthToken` and `refreshOauthToken` are functions you supply that return an `OauthToken` from your provider:
+
+```dart
+final config = await Discover.discover(email);
+if (config == null) {
+  throw StateError('No mail settings found for $email');
+}
+
+final token = await retrieveOauthToken();
+final account = MailAccount.fromDiscoveredSettingsWithAuth(
+  name: 'Work',
+  email: email,
+  auth: OauthAuthentication(email, token),
+  config: config,
+);
+final mailClient = MailClient(
+  account,
+  refresh: (_, currentToken) => refreshOauthToken(currentToken.refreshToken),
+);
+await mailClient.connect();
+```
+
+With the low-level API, pass a valid access token directly. For example, on an IMAP client already connected over TLS:
+
+```dart
+await imapClient.authenticateWithOAuth2(email, token.accessToken);
+```
+
 #### NTLM for legacy Exchange servers
 
 NTLMv2 is opt-in and requires TLS, either implicit TLS or STARTTLS (STLS for POP3). For `MailClient`, pass `NtlmAuthentication` to `MailAccount.fromManualSettingsWithAuth`:
