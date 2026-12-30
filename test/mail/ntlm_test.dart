@@ -8,6 +8,7 @@ import 'package:enough_mail/enough_mail.dart';
 import 'package:enough_mail/src/private/util/client_base.dart';
 import 'package:test/test.dart';
 
+// macOS limits certificates issued after 2019-07-01 to 825 days.
 const _certPath = 'test/fixtures/ntlm/localhost-cert.pem';
 const _keyPath = 'test/fixtures/ntlm/localhost-key.pem';
 const _timeout = Duration(seconds: 3);
