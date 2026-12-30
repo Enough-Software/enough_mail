@@ -248,10 +248,11 @@ abstract class ClientBase {
       _isServerGreetingDone = true;
       final serverGreeting = String.fromCharCodes(data);
       log(serverGreeting, isClient: false);
-      onConnectionEstablished(connectionInfo, serverGreeting);
+      final info = connectionInfo;
       final completer = _greetingsCompleter;
+      await onConnectionEstablished(info, serverGreeting);
       if (completer != null && !completer.isCompleted) {
-        completer.complete(connectionInfo);
+        completer.complete(info);
       }
     }
   }
